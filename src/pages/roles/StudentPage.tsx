@@ -95,6 +95,88 @@ export function StudentPage({
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
   }, [db.evaluations, enrolledSections])
 
+  const gradeOverview = useMemo(() => {
+    const approvedCount = courseSummaries.filter(
+      (c) => c.gradeCalc.average !== null && c.gradeCalc.average >= PASSING_MIN
+    ).length
+
+    let totalEvals = 0
+    let gradedEvals = 0
+    let bestCourse: { name: string; average: number; maxScore: number | null } | null = null
+
+    for (const c of courseSummaries) {
+      totalEvals += c.evals.length
+      let courseMax: number | null = null
+      for (const ev of c.evals) {
+        const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
+        if (raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))) {
+          gradedEvals += 1
+          const num = Number(raw)
+          if (courseMax === null || num > courseMax) courseMax = num
+        }
+      }
+      if (
+        c.gradeCalc.average !== null &&
+        (!bestCourse || c.gradeCalc.average > bestCourse.average)
+      ) {
+        bestCourse = {
+          name: c.sub.name,
+          average: c.gradeCalc.average,
+          maxScore: courseMax,
+        }
+      }
+    }
+
+    const gradedPct = totalEvals > 0 ? Math.round((gradedEvals / totalEvals) * 100) : 0
+    const diffFromMin = Number((overallAvg - PASSING_MIN).toFixed(1))
+
+    return {
+      approvedCount,
+      totalCourses: courseSummaries.length,
+      gradedPct,
+      diffFromMin,
+      bestCourse,
+    }
+  }, [courseSummaries, currentStudent.id, overallAvg])
+
+  const handleDownloadBoleta = () => {
+    const rows = courseSummaries.map((c) => {
+      const detail = c.evals
+        .map((ev) => {
+          const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
+          const val = raw !== undefined && raw !== '' ? raw : '—'
+          return `${ev.type} (${ev.weight}%): ${val}`
+        })
+        .join(' · ')
+      return [
+        `${c.sub.code} · Sec. ${c.sec.section}`,
+        c.sub.name,
+        c.teacher?.fullName || '—',
+        detail || 'Sin evaluaciones',
+        c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—',
+        c.gradeCalc.status,
+      ]
+    })
+
+    downloadInstitutionalDocument({
+      filename: `boleta_notas_${currentStudent.code}_${db.activePeriodCode}.html`,
+      title: 'Boleta de Calificaciones',
+      subtitle: `Consolidado oficial de evaluaciones y promedios ponderados del periodo ${db.activePeriodCode}.`,
+      period: db.activePeriodCode,
+      author: currentStudent.fullName,
+      metadata: [
+        ['Estudiante', currentStudent.fullName],
+        ['Código', currentStudent.code],
+        ['Escuela Profesional', currentStudent.school],
+        ['Promedio General', `${overallAvg.toFixed(1)} / 20.0`],
+      ],
+      headers: ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado'],
+      rows,
+      footerNote: `Aprobadas: ${gradeOverview.approvedCount} de ${gradeOverview.totalCourses} · Generado desde SIGAD`,
+    })
+    notify('Boleta de calificaciones descargada correctamente.', 'success')
+  }
+
   if (activePage === 'Mi resumen') {
     return (
       <div className="space-y-6">
@@ -225,88 +307,6 @@ export function StudentPage({
         </div>
       </div>
     )
-  }
-
-  const gradeOverview = useMemo(() => {
-    const approvedCount = courseSummaries.filter(
-      (c) => c.gradeCalc.average !== null && c.gradeCalc.average >= PASSING_MIN
-    ).length
-
-    let totalEvals = 0
-    let gradedEvals = 0
-    let bestCourse: { name: string; average: number; maxScore: number | null } | null = null
-
-    for (const c of courseSummaries) {
-      totalEvals += c.evals.length
-      let courseMax: number | null = null
-      for (const ev of c.evals) {
-        const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
-        if (raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))) {
-          gradedEvals += 1
-          const num = Number(raw)
-          if (courseMax === null || num > courseMax) courseMax = num
-        }
-      }
-      if (
-        c.gradeCalc.average !== null &&
-        (!bestCourse || c.gradeCalc.average > bestCourse.average)
-      ) {
-        bestCourse = {
-          name: c.sub.name,
-          average: c.gradeCalc.average,
-          maxScore: courseMax,
-        }
-      }
-    }
-
-    const gradedPct = totalEvals > 0 ? Math.round((gradedEvals / totalEvals) * 100) : 0
-    const diffFromMin = Number((overallAvg - PASSING_MIN).toFixed(1))
-
-    return {
-      approvedCount,
-      totalCourses: courseSummaries.length,
-      gradedPct,
-      diffFromMin,
-      bestCourse,
-    }
-  }, [courseSummaries, currentStudent.id, overallAvg])
-
-  const handleDownloadBoleta = () => {
-    const rows = courseSummaries.map((c) => {
-      const detail = c.evals
-        .map((ev) => {
-          const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
-          const val = raw !== undefined && raw !== '' ? raw : '—'
-          return `${ev.type} (${ev.weight}%): ${val}`
-        })
-        .join(' · ')
-      return [
-        `${c.sub.code} · Sec. ${c.sec.section}`,
-        c.sub.name,
-        c.teacher?.fullName || '—',
-        detail || 'Sin evaluaciones',
-        c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—',
-        c.gradeCalc.status,
-      ]
-    })
-
-    downloadInstitutionalDocument({
-      filename: `boleta_notas_${currentStudent.code}_${db.activePeriodCode}.html`,
-      title: 'Boleta de Calificaciones',
-      subtitle: `Consolidado oficial de evaluaciones y promedios ponderados del periodo ${db.activePeriodCode}.`,
-      period: db.activePeriodCode,
-      author: currentStudent.fullName,
-      metadata: [
-        ['Estudiante', currentStudent.fullName],
-        ['Código', currentStudent.code],
-        ['Escuela Profesional', currentStudent.school],
-        ['Promedio General', `${overallAvg.toFixed(1)} / 20.0`],
-      ],
-      headers: ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado'],
-      rows,
-      footerNote: `Aprobadas: ${gradeOverview.approvedCount} de ${gradeOverview.totalCourses} · Generado desde SIGAD`,
-    })
-    notify('Boleta de calificaciones descargada correctamente.', 'success')
   }
 
   if (activePage === 'Mis calificaciones') {
