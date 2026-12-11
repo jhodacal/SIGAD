@@ -6,6 +6,7 @@ import {
   Plus,
   Send,
   Settings2,
+  X,
 } from 'lucide-react'
 import { ConfirmDialog, Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
@@ -407,23 +408,37 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
                     const invalid = val !== '' && (Number(val) < 0 || Number(val) > 20)
                     return (
                       <td key={ev.id} className="py-2 px-2 text-center">
-                        <input
-                          type="number"
-                          min={0}
-                          max={20}
-                          step="0.5"
-                          disabled={isActClosed}
-                          aria-label={`${student.fullName} ${ev.name}`}
-                          value={val}
-                          onChange={(e) => handleScoreChange(student.id, ev.id, e.target.value)}
-                          className={`w-16 rounded-lg border px-2 py-1 text-center text-sm font-bold focus:outline-none ${
-                            invalid
-                              ? 'border-rose-500 bg-rose-50 text-rose-700'
-                              : val === ''
-                                ? 'border-amber-300 bg-amber-50/50'
-                                : 'border-slate-200 bg-white focus:border-unaj-600'
-                          }`}
-                        />
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={20}
+                            step="0.5"
+                            disabled={isActClosed}
+                            aria-label={`${student.fullName} ${ev.name}`}
+                            value={val}
+                            onChange={(e) => handleScoreChange(student.id, ev.id, e.target.value)}
+                            className={`w-16 rounded-lg border px-2 py-1 text-center text-sm font-bold focus:outline-none ${
+                              invalid
+                                ? 'border-rose-500 bg-rose-50 text-rose-700'
+                                : val === ''
+                                  ? 'border-amber-300 bg-amber-50/50'
+                                  : 'border-slate-200 bg-white focus:border-unaj-600'
+                            }`}
+                          />
+                          {val !== '' && (
+                            <button
+                              type="button"
+                              disabled={isActClosed}
+                              onClick={() => handleScoreChange(student.id, ev.id, '')}
+                              aria-label={`Vaciar nota de ${student.fullName} en ${ev.name}`}
+                              title="Vaciar nota"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )
                   })}
@@ -462,21 +477,41 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                {sectionEvals.map((ev) => (
-                  <label key={ev.id} className="text-[11px] font-semibold text-slate-600">
-                    <span className="truncate block">{ev.name.split('·')[0]} ({ev.weight}%)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={20}
-                      step="0.5"
-                      disabled={isActClosed}
-                      value={draftScores[student.id]?.[ev.id] ?? ''}
-                      onChange={(e) => handleScoreChange(student.id, ev.id, e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold"
-                    />
-                  </label>
-                ))}
+                {sectionEvals.map((ev) => {
+                  const val = draftScores[student.id]?.[ev.id] ?? ''
+                  return (
+                    <div key={ev.id} className="min-w-0 text-[11px] font-semibold text-slate-600">
+                      <label htmlFor={`score-${student.id}-${ev.id}`} className="truncate block">
+                        {ev.name.split('·')[0]} ({ev.weight}%)
+                      </label>
+                      <div className="mt-1 flex items-center gap-1">
+                        <input
+                          id={`score-${student.id}-${ev.id}`}
+                          type="number"
+                          min={0}
+                          max={20}
+                          step="0.5"
+                          disabled={isActClosed}
+                          value={val}
+                          onChange={(e) => handleScoreChange(student.id, ev.id, e.target.value)}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-bold"
+                        />
+                        {val !== '' && (
+                          <button
+                            type="button"
+                            disabled={isActClosed}
+                            onClick={() => handleScoreChange(student.id, ev.id, '')}
+                            aria-label={`Vaciar nota de ${student.fullName} en ${ev.name}`}
+                            title="Vaciar nota"
+                            className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                          >
+                            Vaciar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           ))}

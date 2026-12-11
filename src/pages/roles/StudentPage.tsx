@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import {
   Award,
   BarChart3,
@@ -24,7 +24,7 @@ import {
 } from '../../utils/calculations'
 import { downloadInstitutionalDocument } from '../../utils/exporters'
 
-const PASSING_MIN = 10.5
+const PASSING_MIN = 11
 const SEGMENT_COLORS = [
   'bg-[#163d63]',
   'bg-[#1e6495]',
@@ -40,7 +40,31 @@ export function StudentPage({
   activePage: StudentNavPage
   onNavigate: (page: StudentNavPage) => void
 }) {
-  const { db, currentStudent, notify } = useAcademic()
+  const { db, currentStudent, notify, refreshDatabase } = useAcademic()
+
+  useEffect(() => {
+    if (activePage !== 'Actividades académicas') return
+
+    let refreshing = false
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || refreshing) return
+      refreshing = true
+      void refreshDatabase('estudiante').finally(() => {
+        refreshing = false
+      })
+    }
+
+    refresh()
+    const interval = window.setInterval(refresh, 10_000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [activePage, refreshDatabase])
 
   const enrolledSections = useMemo(
     () =>
@@ -92,10 +116,24 @@ export function StudentPage({
     const enrolledIds = new Set(enrolledSections.map((s) => s.id))
     return db.evaluations
       .filter((e) => enrolledIds.has(e.sectionId))
-      .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
-  }, [db.evaluations, enrolledSections])
+      .map((evaluation) => {
+        const rawScore = db.gradeStates[evaluation.sectionId]?.scores[currentStudent.id]?.[evaluation.id]
+        const hasStudentScore =
+          rawScore !== undefined && rawScore !== null && rawScore !== '' && Number.isFinite(Number(rawScore))
 
-  const gradeOverview = useMemo(() => {
+        return {
+          ...evaluation,
+          status: hasStudentScore
+            ? 'Calificada' as const
+            : evaluation.status === 'Calificada'
+              ? 'En evaluación' as const
+              : evaluation.status,
+        }
+      })
+      .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
+  }, [db.evaluations, db.gradeStates, enrolledSections, currentStudent.id])
+
+  const gradeOverview = (() => {
     const approvedCount = courseSummaries.filter(
       (c) => c.gradeCalc.average !== null && c.gradeCalc.average >= PASSING_MIN
     ).length
@@ -137,45 +175,7 @@ export function StudentPage({
       diffFromMin,
       bestCourse,
     }
-  }, [courseSummaries, currentStudent.id, overallAvg])
-
-  const handleDownloadBoleta = () => {
-    const rows = courseSummaries.map((c) => {
-      const detail = c.evals
-        .map((ev) => {
-          const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
-          const val = raw !== undefined && raw !== '' ? raw : '—'
-          return `${ev.type} (${ev.weight}%): ${val}`
-        })
-        .join(' · ')
-      return [
-        `${c.sub.code} · Sec. ${c.sec.section}`,
-        c.sub.name,
-        c.teacher?.fullName || '—',
-        detail || 'Sin evaluaciones',
-        c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—',
-        c.gradeCalc.status,
-      ]
-    })
-
-    downloadInstitutionalDocument({
-      filename: `boleta_notas_${currentStudent.code}_${db.activePeriodCode}.html`,
-      title: 'Boleta de Calificaciones',
-      subtitle: `Consolidado oficial de evaluaciones y promedios ponderados del periodo ${db.activePeriodCode}.`,
-      period: db.activePeriodCode,
-      author: currentStudent.fullName,
-      metadata: [
-        ['Estudiante', currentStudent.fullName],
-        ['Código', currentStudent.code],
-        ['Escuela Profesional', currentStudent.school],
-        ['Promedio General', `${overallAvg.toFixed(1)} / 20.0`],
-      ],
-      headers: ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado'],
-      rows,
-      footerNote: `Aprobadas: ${gradeOverview.approvedCount} de ${gradeOverview.totalCourses} · Generado desde SIGAD`,
-    })
-    notify('Boleta de calificaciones descargada correctamente.', 'success')
-  }
+  })()
 
   if (activePage === 'Mi resumen') {
     return (
@@ -307,6 +307,44 @@ export function StudentPage({
         </div>
       </div>
     )
+  }
+
+  const handleDownloadBoleta = () => {
+    const rows = courseSummaries.map((c) => {
+      const detail = c.evals
+        .map((ev) => {
+          const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
+          const val = raw !== undefined && raw !== '' ? raw : '—'
+          return `${ev.type} (${ev.weight}%): ${val}`
+        })
+        .join(' · ')
+      return [
+        `${c.sub.code} · Sec. ${c.sec.section}`,
+        c.sub.name,
+        c.teacher?.fullName || '—',
+        detail || 'Sin evaluaciones',
+        c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—',
+        c.gradeCalc.status,
+      ]
+    })
+
+    downloadInstitutionalDocument({
+      filename: `boleta_notas_${currentStudent.code}_${db.activePeriodCode}.html`,
+      title: 'Boleta de Calificaciones',
+      subtitle: `Consolidado oficial de evaluaciones y promedios ponderados del periodo ${db.activePeriodCode}.`,
+      period: db.activePeriodCode,
+      author: currentStudent.fullName,
+      metadata: [
+        ['Estudiante', currentStudent.fullName],
+        ['Código', currentStudent.code],
+        ['Escuela Profesional', currentStudent.school],
+        ['Promedio General', `${overallAvg.toFixed(1)} / 20.0`],
+      ],
+      headers: ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado'],
+      rows,
+      footerNote: `Aprobadas: ${gradeOverview.approvedCount} de ${gradeOverview.totalCourses} · Generado desde SIGAD`,
+    })
+    notify('Boleta de calificaciones descargada correctamente.', 'success')
   }
 
   if (activePage === 'Mis calificaciones') {
@@ -481,7 +519,7 @@ export function StudentPage({
                         />
                       )
                     })}
-                    {/* Passing threshold marker at 10.5 / 20 = 52.5% */}
+                    {/* Passing threshold marker at 11 / 20 = 55% */}
                     <div
                       className="absolute top-0 bottom-0 w-0.5 bg-slate-400/60 pointer-events-none"
                       style={{ left: `${(PASSING_MIN / 20) * 100}%` }}

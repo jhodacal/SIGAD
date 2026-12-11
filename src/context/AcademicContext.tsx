@@ -62,6 +62,7 @@ interface AcademicContextValue {
   toasts: ToastMessage[]
   notify: (message: string, type?: ToastMessage['type']) => void
   dismissToast: (id: string) => void
+  refreshDatabase: (expectedRole?: UserRole) => Promise<boolean>
   login: (username: string, password: string, remember?: boolean) => Promise<{ ok: boolean; error?: string }>
   logout: () => Promise<void>
   switchDemoRole: (role: UserRole) => Promise<void>
@@ -244,6 +245,23 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
     return null
   }, [])
 
+  const refreshDatabase = useCallback(async (expectedRole?: UserRole) => {
+    try {
+      const session = await apiClient.checkSession()
+      const currentRole = session.db?.currentUser?.role
+      if (!session.authenticated || !session.db || !currentRole) return false
+      if (expectedRole && currentRole !== expectedRole) return false
+
+      setDb(session.db)
+      setRole(currentRole)
+      setBackendConnected(true)
+      return true
+    } catch (err) {
+      if (err instanceof ApiUnavailableError) setBackendConnected(false)
+      return false
+    }
+  }, [])
+
   const runMutation = useCallback(
     async (
       apiCall: () => Promise<AcademicDatabase>,
@@ -359,6 +377,7 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
     toasts,
     notify,
     dismissToast,
+    refreshDatabase,
     login,
     logout,
     switchDemoRole,

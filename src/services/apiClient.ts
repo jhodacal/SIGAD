@@ -52,7 +52,7 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
-  checkSession: () => requestJson<{ authenticated: boolean; db?: AcademicDatabase }>('/api/auth/me'),
+  checkSession: () => requestJson<{ authenticated: boolean; db?: AcademicDatabase }>('/api/auth/me', { cache: 'no-store' }),
   login: (username: string, password: string, remember: boolean) =>
     requestJson<{ user: AcademicDatabase['currentUser']; db: AcademicDatabase }>('/api/auth/login', {
       method: 'POST',
