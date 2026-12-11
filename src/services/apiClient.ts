@@ -59,6 +59,16 @@ export const apiClient = {
       body: JSON.stringify({ username, password, remember }),
     }),
   logout: () => requestJson<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    requestJson<{ ok: boolean; message?: string }>('/api/auth/change-password', {
+      method: 'PATCH',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  requestPasswordRecovery: (email: string) =>
+    requestJson<{ ok: boolean; message: string }>('/api/auth/recovery-request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
   bootstrap: () => requestJson<AcademicDatabase>('/api/bootstrap'),
 
   updateTeacherContact: (teacherId: string, email: string, phone: string) =>
@@ -97,6 +107,7 @@ export const apiClient = {
     academicDegree: string
     specialty: string
     maxWeeklyHours: number
+    password?: string
   }) => requestJson<AcademicDatabase>('/api/teachers', { method: 'POST', body: JSON.stringify(payload) }),
   deleteTeacher: (id: string) =>
     requestJson<AcademicDatabase>(`/api/teachers/${id}`, { method: 'DELETE' }),
@@ -107,6 +118,7 @@ export const apiClient = {
     email: string
     school: string
     semester: string
+    password?: string
   }) => requestJson<AcademicDatabase>('/api/students', { method: 'POST', body: JSON.stringify(payload) }),
   deleteStudent: (id: string) =>
     requestJson<AcademicDatabase>(`/api/students/${id}`, { method: 'DELETE' }),

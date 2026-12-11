@@ -17,6 +17,7 @@ import {
   FileCheck2,
   FileText,
   GraduationCap,
+  KeyRound,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -39,6 +40,7 @@ import {
   UserRole,
 } from '../types/academic'
 import { BrandMark } from './BrandMark'
+import { Modal } from './Modal'
 
 export type AnyNavPage = DocenteNavPage | AdminNavPage | DirectorNavPage | StudentNavPage
 
@@ -68,6 +70,7 @@ export function AppShell({
     currentTeacher,
     currentStudent,
     logout,
+    changePassword,
     switchDemoRole,
     markNotificationRead,
     markAllNotificationsRead,
@@ -77,6 +80,12 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const [pwModalOpen, setPwModalOpen] = useState(false)
+  const [currentPw, setCurrentPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+  const [confirmPw, setConfirmPw] = useState('')
+  const [pwError, setPwError] = useState('')
+  const [pwSaving, setPwSaving] = useState(false)
 
   const unreadCount = db.notifications.filter((n) => !n.read).length
   const pendingActsCount = db.acts.filter(
@@ -467,6 +476,21 @@ export function AppShell({
                       Mi perfil institucional
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false)
+                      setPwError('')
+                      setCurrentPw('')
+                      setNewPw('')
+                      setConfirmPw('')
+                      setPwModalOpen(true)
+                    }}
+                    className="w-full px-4 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  >
+                    <KeyRound size={15} className="text-slate-400" />
+                    Cambiar contraseña
+                  </button>
                   <div className="px-4 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Cambiar vista de rol (Demo)
                   </div>
@@ -507,6 +531,94 @@ export function AppShell({
         {/* Main Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">{children}</main>
       </div>
+
+      {/* Change Password Modal */}
+      <Modal
+        open={pwModalOpen}
+        onClose={() => setPwModalOpen(false)}
+        title="Cambiar contraseña"
+        kicker="SEGURIDAD DE CUENTA"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            setPwError('')
+            if (newPw !== confirmPw) {
+              setPwError('La confirmación no coincide con la nueva contraseña.')
+              return
+            }
+            setPwSaving(true)
+            const res = await changePassword(currentPw, newPw)
+            setPwSaving(false)
+            if (res.ok) {
+              setPwModalOpen(false)
+              setCurrentPw('')
+              setNewPw('')
+              setConfirmPw('')
+            } else {
+              setPwError(res.error || 'No se pudo actualizar la contraseña.')
+            }
+          }}
+          className="space-y-4"
+        >
+          {pwError && (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+              {pwError}
+            </div>
+          )}
+          <label className="block text-xs font-bold text-slate-700">
+            Contraseña actual
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              value={currentPw}
+              onChange={(e) => setCurrentPw(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="block text-xs font-bold text-slate-700">
+            Nueva contraseña (mín. 8 caracteres, mayúscula, minúscula y número)
+            <input
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="block text-xs font-bold text-slate-700">
+            Confirmar nueva contraseña
+            <input
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+            />
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setPwModalOpen(false)}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={pwSaving}
+              className="rounded-xl bg-unaj-800 hover:bg-unaj-900 disabled:opacity-60 text-white px-4 py-2 text-xs font-bold"
+            >
+              {pwSaving ? 'Guardando...' : 'Actualizar contraseña'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

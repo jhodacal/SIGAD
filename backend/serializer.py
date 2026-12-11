@@ -25,14 +25,18 @@ from .models import (
 
 def get_active_period_code() -> str:
     periods = AcademicPeriod.query.filter_by(is_active=True).order_by(AcademicPeriod.code.desc()).all()
+    explicit = next((p for p in periods if p.status == 'Activo'), None)
+    if explicit:
+        return explicit.code
     today = datetime.now(ZoneInfo('America/Lima')).date().isoformat()
     date_period = next((p for p in periods if p.start_date <= today <= p.end_date), None)
-    return date_period.code if date_period else next((p.code for p in periods if p.status == 'Activo'), '2026-II')
+    if date_period:
+        return date_period.code
+    return periods[0].code if periods else '2026-II'
 
 
 def serialize_database(current_user: User | None = None) -> dict:
     periods = AcademicPeriod.query.filter_by(is_active=True).order_by(AcademicPeriod.code.desc()).all()
-    today = datetime.now(ZoneInfo('America/Lima')).date().isoformat()
     active_period = get_active_period_code()
 
     subjects = Subject.query.filter_by(is_active=True).order_by(Subject.code).all()
@@ -66,10 +70,24 @@ def serialize_database(current_user: User | None = None) -> dict:
             'publishedAt': meta.published_at if meta else None,
             'scores': {},
         }
+    is_student = bool(current_user and current_user.role == 'estudiante')
+    current_student_id: str | None = None
+    if is_student and current_user:
+        st_rec = Student.query.filter(
+            Student.is_active.is_(True),
+            (Student.user_id == current_user.id) | (Student.email == current_user.email),
+        ).first()
+        current_student_id = st_rec.id if st_rec else None
+
     for gr in grade_records:
         sec_id = eval_section_map.get(gr.evaluation_id)
         if not sec_id or sec_id not in grade_states:
             continue
+        if is_student:
+            if not grade_states[sec_id]['published']:
+                continue
+            if current_student_id and gr.student_id != current_student_id:
+                continue
         scores_map = grade_states[sec_id]['scores'].setdefault(gr.student_id, {})
         scores_map[gr.evaluation_id] = '' if gr.score is None else gr.score
 
@@ -82,12 +100,7 @@ def serialize_database(current_user: User | None = None) -> dict:
                 'name': p.name,
                 'startDate': p.start_date,
                 'endDate': p.end_date,
-                'status': (
-                    'Activo' if p.code == active_period
-                    else 'Cerrado' if p.end_date < today
-                    else 'Planificado' if p.start_date > today
-                    else p.status
-                ),
+                'status': p.status,
             }
             for p in periods
         ],

@@ -1,6 +1,8 @@
 import io
 import json
+import math
 from datetime import datetime
+from xml.sax.saxutils import escape as xml_escape
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -10,6 +12,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from .extensions import db
 from .models import (
     AcademicPeriod,
     Act,
@@ -50,22 +53,47 @@ def _calc_syllabus_percent(syllabus: Syllabus | None) -> int:
     return round((filled / 9) * 100)
 
 
-def _calc_student_weighted_average(student_id: str, evals: list[Evaluation], grades_map: dict) -> float | None:
+def _calc_student_weighted_result(
+    student_id: str, evals: list[Evaluation], grades_map: dict
+) -> tuple[float | None, bool, str]:
+    """Unified weighted average rule matching frontend calculations.ts."""
     if not evals:
-        return None
+        return None, True, 'Pendiente'
     total_weight = sum(ev.weight for ev in evals)
     if total_weight <= 0:
-        return None
+        return None, True, 'Pendiente'
     weighted = 0.0
     has_any = False
+    has_missing = False
     for ev in evals:
         val = grades_map.get((ev.id, student_id))
-        if val is not None:
-            has_any = True
-            weighted += float(val) * (ev.weight / 100.0)
+        if val is None or not math.isfinite(float(val)):
+            has_missing = True
+            continue
+        has_any = True
+        clamped = min(20.0, max(0.0, float(val)))
+        weighted += clamped * (ev.weight / 100.0)
     if not has_any:
-        return None
-    return round(weighted, 1)
+        return None, True, 'Pendiente'
+    average = round(weighted, 1)
+    if average >= 11:
+        status = 'Aprobado'
+    elif has_missing:
+        status = 'Pendiente'
+    else:
+        status = 'Desaprobado'
+    return average, has_missing, status
+
+
+def _calc_student_weighted_average(student_id: str, evals: list[Evaluation], grades_map: dict) -> float | None:
+    avg, _, _ = _calc_student_weighted_result(student_id, evals, grades_map)
+    return avg
+
+
+def _sanitize_excel_cell(val: str | int | float) -> str | int | float:
+    if isinstance(val, str) and val and val[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return f"'{val}"
+    return val
 
 
 def build_report_data(
@@ -126,7 +154,7 @@ def build_report_data(
             att_sessions = att_q.all()
             enrolls = Enrollment.query.filter_by(section_id=sec.id, is_active=True).all()
             for enr in enrolls:
-                student = Student.query.get(enr.student_id)
+                student = db.session.get(Student, enr.student_id)
                 if not student or not student.is_active:
                     continue
                 p = t = f = j = 0
@@ -174,12 +202,12 @@ def build_report_data(
             gmap = {(g.evaluation_id, g.student_id): g.score for g in grades}
             approved = failed = 0
             for enr in enrolls:
-                avg = _calc_student_weighted_average(enr.student_id, evals, gmap)
+                avg, _, status = _calc_student_weighted_result(enr.student_id, evals, gmap)
                 if avg is None:
                     continue
-                if avg >= 11:
+                if status == 'Aprobado':
                     approved += 1
-                else:
+                elif status == 'Desaprobado':
                     failed += 1
             rows.append([
                 sec.subject.code if sec.subject else '',
@@ -326,21 +354,25 @@ def export_report_pdf(
         textColor=colors.white,
     )
 
+    safe_title = xml_escape(str(title))
+    safe_period = xml_escape(str(period_code))
+    safe_actor = xml_escape(str(actor_name))
+
     elements = [
         Paragraph('UNIVERSIDAD NACIONAL DE JULIACA · SIGAD DOCENTE', ParagraphStyle(
             'Kicker', parent=styles['Normal'], fontSize=8.5, textColor=colors.HexColor('#1d68be'), spaceAfter=3
         )),
-        Paragraph(title, title_style),
+        Paragraph(safe_title, title_style),
         Paragraph(
-            f'Periodo académico: <b>{period_code}</b> &nbsp;|&nbsp; Emitido por: <b>{actor_name}</b> &nbsp;|&nbsp; Fecha: {datetime.now().strftime("%d/%m/%Y %H:%M")}',
+            f'Periodo académico: <b>{safe_period}</b> &nbsp;|&nbsp; Emitido por: <b>{safe_actor}</b> &nbsp;|&nbsp; Fecha: {datetime.now().strftime("%d/%m/%Y %H:%M")}',
             sub_style,
         ),
     ]
 
-    table_data = [[Paragraph(f'<b>{h}</b>', head_style) for h in headers]]
+    table_data = [[Paragraph(f'<b>{xml_escape(str(h))}</b>', head_style) for h in headers]]
     if rows:
         for r in rows:
-            table_data.append([Paragraph(str(c), cell_style) for c in r])
+            table_data.append([Paragraph(xml_escape(str(c)), cell_style) for c in r])
     else:
         table_data.append([Paragraph('No se encontraron registros con los filtros aplicados.', cell_style)] + [Paragraph('', cell_style)] * (len(headers) - 1))
 
@@ -407,7 +439,7 @@ def export_report_xlsx(
     for r_offset, row in enumerate(rows, start=1):
         r_num = start_row + r_offset
         for c_idx, val in enumerate(row, start=1):
-            cell = ws.cell(row=r_num, column=c_idx, value=val)
+            cell = ws.cell(row=r_num, column=c_idx, value=_sanitize_excel_cell(val))
             cell.font = Font(name='Calibri', size=10, color='0F172A')
             if r_offset % 2 == 0:
                 cell.fill = ice_fill

@@ -61,10 +61,12 @@ export const SYLLABUS_SECTION_KEYS: {
 ]
 
 export function calculateSyllabusProgress(syllabus?: SyllabusRecord): number {
-  if (!syllabus) return 0
-  const keys = Object.keys(syllabus.sections) as (keyof SyllabusRecord['sections'])[]
-  const filled = keys.filter((k) => syllabus.sections[k].trim().length >= 12).length
-  return Math.round((filled / keys.length) * 100)
+  if (!syllabus || !syllabus.sections) return 0
+  const total = SYLLABUS_SECTION_KEYS.length
+  const filled = SYLLABUS_SECTION_KEYS.filter(
+    ({ key }) => (syllabus.sections[key] || '').trim().length >= 12
+  ).length
+  return Math.round((filled / total) * 100)
 }
 
 export function calculateTeacherWeeklyHours(
@@ -114,30 +116,34 @@ export function calculateStudentAverage(
 
   const studentScores = gradeState?.scores[studentId] || {}
   let hasMissing = false
+  let hasAnyScore = false
   let weightedSum = 0
 
   for (const ev of evaluations) {
     const raw = studentScores[ev.id]
-    if (raw === '' || raw === undefined || raw === null || Number.isNaN(Number(raw))) {
+    if (raw === '' || raw === undefined || raw === null || !Number.isFinite(Number(raw))) {
       hasMissing = true
-      weightedSum += 0
     } else {
+      hasAnyScore = true
       const clamped = Math.min(20, Math.max(0, Number(raw)))
       weightedSum += clamped * (ev.weight / 100)
     }
   }
 
-  const average = Number(weightedSum.toFixed(1))
-  if (hasMissing && Object.keys(studentScores).length === 0) {
+  if (!hasAnyScore) {
     return { average: null, hasMissing: true, isValidWeights, totalWeight, status: 'Pendiente' }
   }
+
+  const average = Number(weightedSum.toFixed(1))
+  const status: 'Aprobado' | 'Desaprobado' | 'Pendiente' =
+    average >= 11 ? 'Aprobado' : hasMissing ? 'Pendiente' : 'Desaprobado'
 
   return {
     average,
     hasMissing,
     isValidWeights,
     totalWeight,
-    status: average >= 11 ? 'Aprobado' : 'Desaprobado',
+    status,
   }
 }
 

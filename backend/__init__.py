@@ -1,9 +1,11 @@
 import os
 from pathlib import Path
-from flask import Flask, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import HTTPException
 
 from .extensions import db
 from .routes import api_bp
@@ -42,6 +44,27 @@ def create_app(test_config: dict | None = None) -> Flask:
     CORS(app, supports_credentials=True)
     db.init_app(app)
     app.register_blueprint(api_bp)
+
+    @app.errorhandler(IntegrityError)
+    def handle_integrity_error(_err):
+        db.session.rollback()
+        if request.path.startswith('/api/'):
+            return jsonify({'error': 'Conflicto de integridad de datos. Verifica códigos, correos o relaciones duplicadas.'}), 400
+        return 'Error de integridad de datos', 400
+
+    @app.errorhandler(HTTPException)
+    def handle_http_exception(err):
+        if request.path.startswith('/api/'):
+            return jsonify({'error': err.description or 'Error al procesar la solicitud.'}), err.code or 400
+        return err
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_exception(err):
+        db.session.rollback()
+        app.logger.exception('Unhandled exception: %s', err)
+        if request.path.startswith('/api/'):
+            return jsonify({'error': 'Error interno del servidor. Intenta nuevamente.'}), 500
+        return 'Error interno del servidor', 500
 
     with app.app_context():
         from . import models  # noqa: F401

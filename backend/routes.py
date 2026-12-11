@@ -1,4 +1,6 @@
 import json
+import math
+import re
 import uuid
 from datetime import datetime
 from flask import Blueprint, Response, jsonify, request, session
@@ -52,27 +54,110 @@ def _teacher_assigned_hours(teacher_id: str, period_id: str, exclude_section_id:
     return total
 
 
-def _schedule_conflict(blocks: list[dict], period_id: str, teacher_id: str, room: str, exclude_section_id: str | None = None) -> str | None:
+VALID_PERIOD_STATUSES = {'Activo', 'Cerrado', 'Planificado'}
+VALID_EVAL_TYPES = {'Práctica', 'Trabajo', 'Examen'}
+VALID_TEACHER_CATEGORIES = {'Principal', 'Asociado', 'Auxiliar', 'Contratado'}
+VALID_LABOR_CONDITIONS = {'Nombrado', 'Contratado'}
+
+
+def _parse_int(raw, field_label: str, min_val: int | None = None, max_val: int | None = None, default: int | None = None) -> tuple[int | None, str | None]:
+    if raw is None or raw == '':
+        if default is not None:
+            return default, None
+        return None, f'El campo {field_label} es obligatorio.'
+    if isinstance(raw, bool):
+        return None, f'El campo {field_label} debe ser un número entero válido.'
+    try:
+        if isinstance(raw, str):
+            raw_s = raw.strip()
+            if not re.fullmatch(r'-?\d+', raw_s):
+                return None, f'El campo {field_label} debe ser un número entero válido.'
+            val = int(raw_s)
+        elif isinstance(raw, int):
+            val = raw
+        elif isinstance(raw, float) and raw.is_integer():
+            val = int(raw)
+        else:
+            return None, f'El campo {field_label} debe ser un número entero válido.'
+    except (TypeError, ValueError):
+        return None, f'El campo {field_label} debe ser un número entero válido.'
+    if min_val is not None and val < min_val:
+        return None, f'El campo {field_label} debe ser mayor o igual a {min_val}.'
+    if max_val is not None and val > max_val:
+        return None, f'El campo {field_label} debe ser menor o igual a {max_val}.'
+    return val, None
+
+
+def _parse_finite_float(raw, field_label: str, min_val: float | None = None, max_val: float | None = None) -> tuple[float | None, str | None]:
+    if isinstance(raw, bool):
+        return None, f'El campo {field_label} debe ser un número válido.'
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None, f'El campo {field_label} debe ser un número válido.'
+    if not math.isfinite(val):
+        return None, f'El campo {field_label} debe ser un número finito válido.'
+    if min_val is not None and val < min_val:
+        return None, f'El campo {field_label} debe estar entre {min_val:g} y {max_val:g}.' if max_val is not None else f'El campo {field_label} debe ser >= {min_val:g}.'
+    if max_val is not None and val > max_val:
+        return None, f'El campo {field_label} debe estar entre {min_val:g} y {max_val:g}.' if min_val is not None else f'El campo {field_label} debe ser <= {max_val:g}.'
+    return val, None
+
+
+def _parse_iso_date(raw: str, field_label: str) -> tuple[str | None, str | None]:
+    val = (raw or '').strip()
+    if not val:
+        return None, f'El campo {field_label} es obligatorio.'
+    try:
+        datetime.strptime(val, '%Y-%m-%d')
+    except ValueError:
+        return None, f'El campo {field_label} debe tener el formato YYYY-MM-DD.'
+    return val, None
+
+
+def _validate_password(password: str) -> str | None:
+    if len(password) < 8:
+        return 'La contraseña debe tener al menos 8 caracteres.'
+    if not any(ch.isupper() for ch in password) or not any(ch.islower() for ch in password) or not any(ch.isdigit() for ch in password):
+        return 'La contraseña debe incluir al menos una mayúscula, una minúscula y un número.'
+    return None
+
+
+def _schedule_conflict(
+    blocks: list[dict],
+    period_id: str,
+    teacher_id: str,
+    room: str,
+    exclude_section_id: str | None = None,
+    check_room: bool = True,
+) -> str | None:
     sections = CourseSection.query.filter_by(period_id=period_id, is_active=True).all()
     for block in blocks:
         day = int(block.get('dayIndex', -1))
         start = float(block.get('startHour', 0))
         end = start + float(block.get('durationHours', 0))
+        block_room = (block.get('room') or room or '').strip().casefold()
         for existing in sections:
             if exclude_section_id and existing.id == exclude_section_id:
                 continue
-            if existing.teacher_id != teacher_id and existing.room.strip().casefold() != room.strip().casefold():
-                continue
+            same_teacher = existing.teacher_id == teacher_id
             try:
                 existing_blocks = json.loads(existing.schedule_blocks_json or '[]')
             except (TypeError, json.JSONDecodeError):
                 existing_blocks = []
             for other in existing_blocks:
+                if int(other.get('dayIndex', -2)) != day:
+                    continue
                 other_start = float(other.get('startHour', 0))
                 other_end = other_start + float(other.get('durationHours', 0))
-                if int(other.get('dayIndex', -2)) == day and start < other_end and other_start < end:
-                    reason = 'docente' if existing.teacher_id == teacher_id else 'aula'
-                    return f'Conflicto de horario: el {block.get("dayName", "día seleccionado")} ese bloque ya está ocupado por el mismo {reason}.'
+                if not (start < other_end and other_start < end):
+                    continue
+                other_room = (other.get('room') or existing.room or '').strip().casefold()
+                same_room = check_room and bool(block_room) and bool(other_room) and block_room == other_room
+                if same_teacher:
+                    return f'Conflicto de horario: el {block.get("dayName", "día seleccionado")} ese bloque ya está ocupado por el mismo docente.'
+                if same_room:
+                    return f'Conflicto de horario: el {block.get("dayName", "día seleccionado")} el ambiente {block.get("room") or room} ya está ocupado.'
     return None
 
 
@@ -126,6 +211,65 @@ def auth_me():
     return jsonify({'authenticated': True, 'db': serialize_database(user)})
 
 
+@api_bp.patch('/auth/change-password')
+@login_required
+def change_password():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    current_password = data.get('currentPassword') or ''
+    new_password = data.get('newPassword') or ''
+
+    if not current_password or not new_password:
+        return jsonify({'error': 'Ingresa tu contraseña actual y la nueva contraseña.'}), 400
+    if not verify_password(user.password_hash, current_password):
+        return jsonify({'error': 'La contraseña actual es incorrecta.'}), 400
+    if current_password == new_password:
+        return jsonify({'error': 'La nueva contraseña debe ser distinta a la actual.'}), 400
+
+    pw_error = _validate_password(new_password)
+    if pw_error:
+        return jsonify({'error': pw_error}), 400
+
+    user.password_hash = hash_password(new_password)
+    log_audit('UPDATE', 'User', user.id, f'Cambio de contraseña ({user.role})', actor=user)
+    db.session.commit()
+    return jsonify({'ok': True, 'message': 'Contraseña actualizada correctamente.'})
+
+
+@api_bp.post('/auth/recovery-request')
+def request_password_recovery():
+    data = request.get_json(silent=True) or {}
+    email = (data.get('email') or '').strip().lower()
+    if not email or '@' not in email or not email.endswith('unaj.edu.pe'):
+        return jsonify({'error': 'Ingresa un correo institucional válido (@unaj.edu.pe o @est.unaj.edu.pe).'}), 400
+
+    matched_user = User.query.filter(
+        User.is_active.is_(True),
+        db.func.lower(User.email) == email,
+    ).first()
+
+    if matched_user:
+        ticket = SupportTicket(
+            id=f'tck-{uuid.uuid4().hex[:8]}',
+            user_id=matched_user.id,
+            subject=f'Solicitud de restablecimiento de contraseña ({matched_user.username})',
+            category='Recuperación de contraseña',
+            description=f'Solicitud registrada desde el portal de acceso para el correo {email}.',
+            created_at=datetime.now().strftime('%d %b, %I:%M %p'),
+        )
+        db.session.add(ticket)
+        log_audit('CREATE', 'SupportTicket', ticket.id, f'Solicitud de recuperación de contraseña para {email}', actor=matched_user)
+        db.session.commit()
+
+    return jsonify({
+        'ok': True,
+        'message': (
+            'Si el correo pertenece a una cuenta institucional activa, se ha registrado una solicitud '
+            'ante la Mesa de Ayuda TI de la UNAJ (soporte.sigad@unaj.edu.pe).'
+        ),
+    })
+
+
 @api_bp.get('/bootstrap')
 @login_required
 def bootstrap():
@@ -149,12 +293,24 @@ def update_teacher_contact():
     if not email or '@' not in email:
         return jsonify({'error': 'Ingresa un correo institucional válido.'}), 400
 
-    teacher.email = email
+    email_lower = email.lower()
+    conflict_teacher = Teacher.query.filter(
+        db.func.lower(Teacher.email) == email_lower,
+        Teacher.id != teacher.id,
+    ).first()
+    conflict_user = User.query.filter(
+        db.func.lower(User.email) == email_lower,
+        User.id != (teacher.user_id or ''),
+    ).first()
+    if conflict_teacher or conflict_user:
+        return jsonify({'error': 'Ese correo institucional ya está asignado a otra cuenta.'}), 400
+
+    teacher.email = email_lower
     teacher.phone = phone
     if teacher.user_id:
         linked_user = db.session.get(User, teacher.user_id)
         if linked_user:
-            linked_user.email = email
+            linked_user.email = email_lower
 
     log_audit('UPDATE', 'Teacher', teacher.id, f'Actualización de datos de contacto ({email}, {phone})', actor=user)
     db.session.commit()
@@ -197,9 +353,19 @@ def create_period():
     end_date = (data.get('endDate') or '').strip()
     status = data.get('status') or 'Planificado'
 
-    if not code or not name or not start_date or not end_date:
+    if not code or not name:
         return jsonify({'error': 'Completa todos los campos del periodo académico.'}), 400
-    if AcademicPeriod.query.filter_by(code=code).first():
+    if status not in VALID_PERIOD_STATUSES:
+        return jsonify({'error': 'Estado de periodo inválido. Usa Planificado, Activo o Cerrado.'}), 400
+    start_date, err = _parse_iso_date(start_date, 'fecha de inicio')
+    if err:
+        return jsonify({'error': err}), 400
+    end_date, err = _parse_iso_date(end_date, 'fecha de fin')
+    if err:
+        return jsonify({'error': err}), 400
+    if start_date >= end_date:
+        return jsonify({'error': 'La fecha de inicio debe ser anterior a la fecha de fin.'}), 400
+    if AcademicPeriod.query.filter(db.func.lower(AcademicPeriod.code) == code.lower()).first():
         return jsonify({'error': f'El periodo {code} ya existe.'}), 400
 
     if status == 'Activo':
@@ -258,12 +424,16 @@ def create_subject():
     name = (data.get('name') or '').strip()
     school = (data.get('school') or 'Ingeniería de Sistemas').strip()
     semester = (data.get('semester') or 'I').strip()
-    credits = int(data.get('credits') or 3)
-    weekly_hours = int(data.get('weeklyHours') or 4)
+    credits, err = _parse_int(data.get('credits'), 'créditos', min_val=1, max_val=12, default=3)
+    if err:
+        return jsonify({'error': err}), 400
+    weekly_hours, err = _parse_int(data.get('weeklyHours'), 'horas semanales', min_val=1, max_val=24, default=4)
+    if err:
+        return jsonify({'error': err}), 400
 
-    if not code or not name or credits <= 0 or weekly_hours <= 0:
+    if not code or not name:
         return jsonify({'error': 'Datos de asignatura inválidos.'}), 400
-    if Subject.query.filter_by(code=code).first():
+    if Subject.query.filter(db.func.lower(Subject.code) == code.lower()).first():
         return jsonify({'error': f'Ya existe una asignatura con código {code}.'}), 400
 
     subject = Subject(
@@ -293,6 +463,9 @@ def soft_delete_subject(subject_id: str):
     subject = db.session.get(Subject, subject_id)
     if not subject or not subject.is_active:
         return jsonify({'error': 'Asignatura no encontrada.'}), 404
+    active_section = CourseSection.query.filter_by(subject_id=subject.id, is_active=True, status='En curso').first()
+    if active_section:
+        return jsonify({'error': 'No se puede dar de baja una asignatura con secciones activas en curso.'}), 400
     subject.is_active = False
     subject.status = 'Inactivo'
     log_audit('SOFT_DELETE', 'Subject', subject.id, f'Baja lógica de asignatura {subject.code} - {subject.name}', actor=user)
@@ -313,25 +486,37 @@ def create_teacher():
     labor_condition = data.get('laborCondition') or 'Contratado'
     academic_degree = (data.get('academicDegree') or 'Magíster').strip()
     specialty = (data.get('specialty') or 'Docencia Universitaria').strip()
-    max_weekly_hours = int(data.get('maxWeeklyHours') or 16)
+    raw_password = (data.get('password') or '').strip()
 
+    max_weekly_hours, err = _parse_int(data.get('maxWeeklyHours'), 'horas máximas semanales', min_val=4, max_val=40, default=16)
+    if err:
+        return jsonify({'error': err}), 400
     if not code or not full_name or '@' not in email:
         return jsonify({'error': 'Completa código, nombre y correo institucional del docente.'}), 400
-    if max_weekly_hours < 4 or max_weekly_hours > 40:
-        return jsonify({'error': 'Las horas máximas semanales deben estar entre 4 y 40.'}), 400
-    if Teacher.query.filter(db.or_(Teacher.code == code, Teacher.email == email)).first():
+    if category not in VALID_TEACHER_CATEGORIES:
+        return jsonify({'error': 'Categoría docente inválida.'}), 400
+    if labor_condition not in VALID_LABOR_CONDITIONS:
+        return jsonify({'error': 'Condición laboral inválida.'}), 400
+    if raw_password:
+        pw_err = _validate_password(raw_password)
+        if pw_err:
+            return jsonify({'error': pw_err}), 400
+    if Teacher.query.filter(db.or_(db.func.lower(Teacher.code) == code.lower(), db.func.lower(Teacher.email) == email)).first():
         return jsonify({'error': 'El código o correo docente ya se encuentra registrado.'}), 400
+    if User.query.filter(db.or_(db.func.lower(User.username) == code.lower(), db.func.lower(User.email) == email)).first():
+        return jsonify({'error': 'El código o correo ya pertenece a una cuenta de usuario existente.'}), 400
 
     teacher_user = User(
         id=f'usr-{uuid.uuid4().hex[:8]}',
         username=code,
         email=email,
-        password_hash=hash_password('Docente2026!'),
+        password_hash=hash_password(raw_password or 'Docente2026!'),
         role='docente',
         full_name=full_name,
         is_active=True,
     )
     db.session.add(teacher_user)
+    db.session.flush()
 
     teacher = Teacher(
         id=f'doc-{uuid.uuid4().hex[:8]}',
@@ -366,8 +551,15 @@ def soft_delete_teacher(teacher_id: str):
         return jsonify({'error': 'Docente no encontrado.'}), 404
     if teacher.id == 'doc-1':
         return jsonify({'error': 'No se puede dar de baja al docente demo principal.'}), 400
+    active_section = CourseSection.query.filter_by(teacher_id=teacher.id, is_active=True, status='En curso').first()
+    if active_section:
+        return jsonify({'error': 'No se puede dar de baja al docente porque tiene secciones activas en curso. Reasigna primero su carga académica.'}), 400
     teacher.is_active = False
     teacher.account_status = 'Suspendida'
+    if teacher.user_id:
+        linked_user = db.session.get(User, teacher.user_id)
+        if linked_user:
+            linked_user.is_active = False
     log_audit('SOFT_DELETE', 'Teacher', teacher.id, f'Baja lógica de docente {teacher.code}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
@@ -383,22 +575,30 @@ def create_student():
     email = (data.get('email') or '').strip().lower()
     school = (data.get('school') or 'Ingeniería de Sistemas').strip()
     semester = (data.get('semester') or 'III').strip()
+    raw_password = (data.get('password') or '').strip()
 
     if not code or not full_name or '@' not in email:
         return jsonify({'error': 'Completa código, apellidos/nombres y correo del estudiante.'}), 400
-    if Student.query.filter(db.or_(Student.code == code, Student.email == email)).first():
+    if raw_password:
+        pw_err = _validate_password(raw_password)
+        if pw_err:
+            return jsonify({'error': pw_err}), 400
+    if Student.query.filter(db.or_(db.func.lower(Student.code) == code.lower(), db.func.lower(Student.email) == email)).first():
         return jsonify({'error': 'El código o correo del estudiante ya está registrado.'}), 400
+    if User.query.filter(db.or_(db.func.lower(User.username) == code.lower(), db.func.lower(User.email) == email)).first():
+        return jsonify({'error': 'El código o correo ya pertenece a una cuenta de usuario existente.'}), 400
 
     st_user = User(
         id=f'usr-{uuid.uuid4().hex[:8]}',
         username=code,
         email=email,
-        password_hash=hash_password('Estudiante2026!'),
+        password_hash=hash_password(raw_password or 'Estudiante2026!'),
         role='estudiante',
         full_name=full_name,
         is_active=True,
     )
     db.session.add(st_user)
+    db.session.flush()
 
     student = Student(
         id=f'est-{uuid.uuid4().hex[:8]}',
@@ -428,6 +628,10 @@ def soft_delete_student(student_id: str):
         return jsonify({'error': 'No se puede dar de baja al estudiante demo principal.'}), 400
     student.is_active = False
     student.status = 'Retirado'
+    if student.user_id:
+        linked_user = db.session.get(User, student.user_id)
+        if linked_user:
+            linked_user.is_active = False
     log_audit('SOFT_DELETE', 'Student', student.id, f'Baja lógica de estudiante {student.code}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
@@ -445,13 +649,15 @@ def create_section():
     room = (data.get('room') or 'Aula 101').strip()
     schedule_text = (data.get('scheduleText') or '').strip()
     schedule_blocks = data.get('scheduleBlocks')
-    max_capacity = int(data.get('maxCapacity') or 35)
+    max_capacity, err = _parse_int(data.get('maxCapacity'), 'cupo máximo', min_val=1, max_val=200, default=35)
+    if err:
+        return jsonify({'error': err}), 400
 
     period = AcademicPeriod.query.filter_by(code=period_code, is_active=True).first()
     subject = db.session.get(Subject, subject_id)
     teacher = db.session.get(Teacher, teacher_id)
-    if not period or not subject or not teacher:
-        return jsonify({'error': 'Periodo, asignatura o docente inválido.'}), 400
+    if not period or not subject or not subject.is_active or not teacher or not teacher.is_active:
+        return jsonify({'error': 'Periodo, asignatura o docente inválido o dado de baja.'}), 400
 
     if not schedule_blocks:
         remaining_hours = subject.weekly_hours
@@ -517,7 +723,7 @@ def create_section():
     if conflict:
         return jsonify({'error': conflict}), 400
 
-    if CourseSection.query.filter_by(period_id=period.id, subject_id=subject.id, section_code=section_code, is_active=True).first():
+    if CourseSection.query.filter_by(period_id=period.id, subject_id=subject.id, section_code=section_code).first():
         return jsonify({'error': f'Ya existe la sección {section_code} de {subject.name} en {period.code}.'}), 400
 
     sec = CourseSection(
@@ -536,6 +742,7 @@ def create_section():
         is_active=True,
     )
     db.session.add(sec)
+    db.session.flush()
     db.session.add(Syllabus(
         id=f'syl-{uuid.uuid4().hex[:8]}',
         section_id=sec.id,
@@ -543,7 +750,17 @@ def create_section():
         status='Borrador',
         updated_at=datetime.now().strftime('%Y-%m-%d'),
         last_modified_label='Recién creado',
-        sections_json=json.dumps({'generalData': f'{subject.name} ({subject.code}) · Sección {section_code}'}),
+        sections_json=json.dumps({
+            'generalData': f'{subject.name} ({subject.code}) · Sección {section_code}',
+            'summary': '',
+            'competencies': '',
+            'learningOutcomes': '',
+            'didacticUnits': '',
+            'contents': '',
+            'teachingStrategies': '',
+            'evaluationSystem': '',
+            'bibliography': '',
+        }, ensure_ascii=False),
     ))
     db.session.add(Act(
         id=f'act-{uuid.uuid4().hex[:8]}',
@@ -579,6 +796,17 @@ def assign_teacher_to_section(section_id: str):
                 f'{current_hours + subject_hours}h/{teacher.max_weekly_hours}h permitidas.'
             )
         }), 400
+
+    try:
+        sec_blocks = json.loads(sec.schedule_blocks_json or '[]')
+    except (TypeError, json.JSONDecodeError):
+        sec_blocks = []
+    if sec_blocks:
+        conflict = _schedule_conflict(
+            sec_blocks, sec.period_id, teacher.id, sec.room, exclude_section_id=sec.id, check_room=False
+        )
+        if conflict:
+            return jsonify({'error': conflict}), 400
 
     old_teacher = sec.teacher.short_name if sec.teacher else ''
     sec.teacher_id = teacher.id
@@ -764,19 +992,28 @@ def create_session():
     activities = (data.get('activities') or '').strip()
     strategy = (data.get('strategy') or 'Clase magistral activa').strip()
     evidence = (data.get('evidence') or '').strip()
-    progress_percent = int(data.get('progressPercent') or 0)
     observations = (data.get('observations') or '').strip()
-
     sec = db.session.get(CourseSection, section_id)
     if not sec or not sec.is_active:
         return jsonify({'error': 'Sección no encontrada.'}), 404
-    if not date_val or not topic:
+    date_val, err = _parse_iso_date(date_val, 'fecha de sesión')
+    if err:
+        return jsonify({'error': err}), 400
+    if not topic:
         return jsonify({'error': 'La fecha y el tema desarrollado son obligatorios.'}), 400
-    if progress_percent < 0 or progress_percent > 100:
-        return jsonify({'error': 'El porcentaje de avance debe estar entre 0 y 100.'}), 400
+    progress_percent, err = _parse_int(data.get('progressPercent'), 'porcentaje de avance', min_val=0, max_val=100, default=0)
+    if err:
+        return jsonify({'error': err}), 400
 
-    existing_count = ClassSession.query.filter_by(section_id=sec.id, is_active=True).count()
-    next_num = int(data.get('sessionNumber') or (existing_count + 1))
+    max_num = (
+        db.session.query(db.func.max(ClassSession.session_number))
+        .filter_by(section_id=sec.id, is_active=True)
+        .scalar()
+        or 0
+    )
+    next_num, err = _parse_int(data.get('sessionNumber'), 'número de sesión', min_val=1, max_val=200, default=max_num + 1)
+    if err:
+        return jsonify({'error': err}), 400
 
     ses = ClassSession(
         id=f'ses-{uuid.uuid4().hex[:8]}',
@@ -811,8 +1048,26 @@ def save_attendance():
     is_confirmed = bool(data.get('isConfirmed', True))
 
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active or not date_val:
+    if not sec or not sec.is_active:
         return jsonify({'error': 'Selecciona curso y fecha válidos.'}), 400
+    date_val, err = _parse_iso_date(date_val, 'fecha de asistencia')
+    if err:
+        return jsonify({'error': err}), 400
+    if not isinstance(entries, dict):
+        return jsonify({'error': 'Formato de registros de asistencia inválido.'}), 400
+
+    enrolled_ids = {
+        enr.student_id
+        for enr in Enrollment.query.filter_by(section_id=sec.id, is_active=True).all()
+    }
+    for student_id, entry in entries.items():
+        if student_id not in enrolled_ids:
+            return jsonify({'error': f'El estudiante {student_id} no está matriculado en esta sección.'}), 400
+        if not isinstance(entry, dict):
+            return jsonify({'error': 'Detalle de asistencia inválido.'}), 400
+        status_val = entry.get('status', 'Presente')
+        if status_val not in ('Presente', 'Tardanza', 'Falta', 'Justificado'):
+            return jsonify({'error': f'Estado de asistencia inválido: {status_val}'}), 400
 
     att_ses = AttendanceSession.query.filter_by(section_id=sec.id, date=date_val).first()
     if not att_ses:
@@ -831,8 +1086,6 @@ def save_attendance():
 
     for student_id, entry in entries.items():
         status_val = entry.get('status', 'Presente')
-        if status_val not in ('Presente', 'Tardanza', 'Falta', 'Justificado'):
-            return jsonify({'error': f'Estado de asistencia inválido: {status_val}'}), 400
         det = AttendanceDetail.query.filter_by(attendance_session_id=att_ses.id, student_id=student_id).first()
         if not det:
             det = AttendanceDetail(
@@ -861,12 +1114,21 @@ def create_evaluation():
     activity_type = data.get('type') or 'Práctica'
     unit = (data.get('unit') or 'Unidad I').strip()
     scheduled_date = (data.get('scheduledDate') or '').strip()
-    weight = int(data.get('weight') or 0)
-
     sec = db.session.get(CourseSection, section_id)
     if not sec or not sec.is_active:
         return jsonify({'error': 'Sección no encontrada.'}), 404
-    if not name or not scheduled_date or weight <= 0 or weight > 100:
+    act = Act.query.filter_by(section_id=sec.id).first()
+    if act and act.status == 'Cerrada':
+        return jsonify({'error': 'El acta del curso está cerrada; no se pueden programar nuevas evaluaciones.'}), 400
+    if activity_type not in VALID_EVAL_TYPES:
+        return jsonify({'error': 'Tipo de evaluación inválido. Usa Práctica, Trabajo o Examen.'}), 400
+    scheduled_date, err = _parse_iso_date(scheduled_date, 'fecha programada')
+    if err:
+        return jsonify({'error': err}), 400
+    weight, err = _parse_int(data.get('weight'), 'porcentaje', min_val=1, max_val=100)
+    if err:
+        return jsonify({'error': err}), 400
+    if not name:
         return jsonify({'error': 'Completa nombre, fecha y porcentaje válido (1–100%).'}), 400
 
     ev = Evaluation(
@@ -894,6 +1156,12 @@ def update_evaluation_weights():
     section_id = data.get('sectionId')
     weights = data.get('weights') or {}
 
+    sec = db.session.get(CourseSection, section_id)
+    if not sec or not sec.is_active:
+        return jsonify({'error': 'Sección no encontrada.'}), 404
+    if not isinstance(weights, dict):
+        return jsonify({'error': 'Formato de ponderaciones inválido.'}), 400
+
     act = Act.query.filter_by(section_id=section_id).first()
     if act and act.status == 'Cerrada':
         return jsonify({'error': 'El acta del curso está cerrada; no se pueden modificar ponderaciones.'}), 400
@@ -901,9 +1169,9 @@ def update_evaluation_weights():
     evals = Evaluation.query.filter_by(section_id=section_id, is_active=True).all()
     for ev in evals:
         if ev.id in weights:
-            w = int(weights[ev.id])
-            if w <= 0 or w > 100:
-                return jsonify({'error': 'Cada ponderación debe estar entre 1% y 100%.'}), 400
+            w, err = _parse_int(weights[ev.id], f'ponderación de {ev.name}', min_val=1, max_val=100)
+            if err:
+                return jsonify({'error': 'Cada ponderación debe ser un número entero entre 1% y 100%.'}), 400
             ev.weight = w
 
     log_audit('UPDATE', 'Evaluation', section_id, 'Actualización de ponderaciones de evaluación', actor=user)
@@ -915,20 +1183,38 @@ def update_evaluation_weights():
 @role_required('docente')
 def save_grades(section_id: str):
     user = get_current_user()
+    sec = db.session.get(CourseSection, section_id)
+    if not sec or not sec.is_active:
+        return jsonify({'error': 'Sección no encontrada.'}), 404
     act = Act.query.filter_by(section_id=section_id).first()
     if act and act.status == 'Cerrada':
         return jsonify({'error': 'Acta cerrada: las calificaciones no pueden editarse sin autorización.'}), 400
 
     data = request.get_json(silent=True) or {}
     scores = data.get('scores') or {}  # studentId -> evalId -> number|""
+    if not isinstance(scores, dict):
+        return jsonify({'error': 'Formato de calificaciones inválido.'}), 400
+
+    valid_eval_ids = {
+        ev.id for ev in Evaluation.query.filter_by(section_id=section_id, is_active=True).all()
+    }
+    enrolled_student_ids = {
+        enr.student_id for enr in Enrollment.query.filter_by(section_id=section_id, is_active=True).all()
+    }
 
     for student_id, eval_map in scores.items():
+        if student_id not in enrolled_student_ids:
+            return jsonify({'error': f'El estudiante {student_id} no está matriculado en esta sección.'}), 400
+        if not isinstance(eval_map, dict):
+            return jsonify({'error': 'Mapa de calificaciones por estudiante inválido.'}), 400
         for eval_id, raw_val in eval_map.items():
+            if eval_id not in valid_eval_ids:
+                return jsonify({'error': f'La evaluación {eval_id} no pertenece a esta sección.'}), 400
             val = None
             if raw_val != '' and raw_val is not None:
-                val = float(raw_val)
-                if val < 0 or val > 20:
-                    return jsonify({'error': 'Todas las notas deben estar en el rango de 0 a 20.'}), 400
+                val, err = _parse_finite_float(raw_val, 'nota', min_val=0.0, max_val=20.0)
+                if err:
+                    return jsonify({'error': 'Todas las notas deben ser números válidos en el rango de 0 a 20.'}), 400
             rec = GradeRecord.query.filter_by(evaluation_id=eval_id, student_id=student_id).first()
             if not rec:
                 rec = GradeRecord(id=f'grd-{uuid.uuid4().hex[:8]}', evaluation_id=eval_id, student_id=student_id)
@@ -936,8 +1222,7 @@ def save_grades(section_id: str):
             rec.score = val
             rec.updated_at = utc_now_iso()
 
-    sec = db.session.get(CourseSection, section_id)
-    log_audit('UPDATE', 'GradeRecord', section_id, f'Guardado de notas en {sec.subject.name if sec else section_id}', actor=user)
+    log_audit('UPDATE', 'GradeRecord', section_id, f'Guardado de notas en {sec.subject.name if sec.subject else section_id}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
 
@@ -1011,6 +1296,34 @@ def close_act(act_id: str):
         return jsonify({'error': 'Acta no encontrada.'}), 404
     if act.status == 'Cerrada':
         return jsonify({'error': 'El acta ya fue cerrada.'}), 400
+    if act.status != 'Lista para cierre':
+        return jsonify({
+            'error': 'El acta debe estar en estado "Lista para cierre" antes de firmar y cerrar. Confírmala primero o subsana las observaciones.'
+        }), 400
+
+    evals = Evaluation.query.filter_by(section_id=act.section_id, is_active=True).all()
+    if not evals:
+        return jsonify({'error': 'No se puede cerrar el acta sin evaluaciones registradas.'}), 400
+    total_weight = sum(ev.weight for ev in evals)
+    if total_weight != 100:
+        return jsonify({
+            'error': f'La suma de ponderaciones es {total_weight}%. Debe ser exactamente 100% para cerrar el acta.'
+        }), 400
+
+    enrolls = Enrollment.query.filter_by(section_id=act.section_id, is_active=True).all()
+    if enrolls:
+        eval_ids = [ev.id for ev in evals]
+        existing_grades = GradeRecord.query.filter(GradeRecord.evaluation_id.in_(eval_ids)).all()
+        grade_map = {(g.evaluation_id, g.student_id): g.score for g in existing_grades}
+        missing = 0
+        for enr in enrolls:
+            for ev in evals:
+                if grade_map.get((ev.id, enr.student_id)) is None:
+                    missing += 1
+        if missing > 0:
+            return jsonify({
+                'error': f'Existen {missing} calificaciones pendientes de registro. Completa todas las notas antes de cerrar el acta.'
+            }), 400
 
     act.status = 'Cerrada'
     act.generated_date = datetime.now().strftime('%d %b, %Y')
@@ -1019,9 +1332,11 @@ def close_act(act_id: str):
     act.verification_code = f'UNAJ-{uuid.uuid4().hex[:8].upper()}'
 
     meta = SectionGradeMeta.query.filter_by(section_id=act.section_id).first()
-    if meta:
-        meta.published = True
-        meta.published_at = act.generated_date
+    if not meta:
+        meta = SectionGradeMeta(id=f'gm-{uuid.uuid4().hex[:8]}', section_id=act.section_id)
+        db.session.add(meta)
+    meta.published = True
+    meta.published_at = act.generated_date
 
     log_audit('CLOSE_ACT', 'Act', act.id, f'Cierre y firma digital de acta (código {act.verification_code})', actor=user)
     db.session.commit()
@@ -1126,7 +1441,7 @@ def report_export():
     log_audit('EXPORT', 'Report', report_type, f'Descarga de {title} en formato {fmt.upper()} (Periodo {period})', actor=user)
     db.session.commit()
 
-    safe_name = f'SIGAD_UNAJ_{report_type}_{period}'.replace(' ', '_')
+    safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', f'SIGAD_UNAJ_{report_type}_{period}').strip('_') or 'SIGAD_UNAJ_reporte'
     if fmt == 'xlsx':
         content = export_report_xlsx(title, headers, rows, period, user.full_name)
         return Response(

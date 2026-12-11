@@ -1,11 +1,9 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import {
   AlertTriangle,
   BookMarked,
-  BookOpen,
   CalendarDays,
   Check,
-  ChevronDown,
   Clock3,
   Download,
   Eye,
@@ -22,7 +20,11 @@ import { StatCard } from '../../components/StatCard'
 import { StatusBadge } from '../../components/StatusBadge'
 import { useAcademic } from '../../context/AcademicContext'
 import { DirectorNavPage, ScheduleBlock } from '../../types/academic'
-import { calculateSyllabusProgress, calculateTeacherWeeklyHours } from '../../utils/calculations'
+import {
+  calculateStudentAverage,
+  calculateSyllabusProgress,
+  calculateTeacherWeeklyHours,
+} from '../../utils/calculations'
 import { ReportsPage } from '../docente/ReportsPage'
 
 const WEEK_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
@@ -178,62 +180,118 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
           })}
         </div>
 
-        <div className="institutional-card p-5 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-3">Asignatura</th>
-                <th className="py-3 px-3">Sección</th>
-                <th className="py-3 px-3">Horas/sem</th>
-                <th className="py-3 px-3">Aula</th>
-                <th className="py-3 px-3">Horario asignado</th>
-                <th className="py-3 px-3">Docente asignado (Control de tope máximo)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {activeSections.map((sec) => {
-                const sub = db.subjects.find((s) => s.id === sec.subjectId)
-                return (
-                  <tr key={sec.id}>
-                    <td className="py-3 px-3">
-                      <div className="font-bold text-slate-900">{sub?.name}</div>
-                      <div className="text-xs text-slate-500">{sub?.code} · {sub?.school}</div>
-                    </td>
-                    <td className="py-3 px-3 font-semibold">{sec.section}</td>
-                    <td className="py-3 px-3 font-bold text-unaj-800">{sub?.weeklyHours} h</td>
-                    <td className="py-3 px-3 text-xs">{sec.room}</td>
-                    <td className="max-w-56 py-3 px-3 text-xs text-slate-600 whitespace-normal">{sec.scheduleText || sec.scheduleBlocks.map((block) => `${block.dayName} ${toTimeInput(block.startHour)}–${toTimeInput(block.startHour + block.durationHours)}`).join(' / ')}</td>
-                    <td className="py-3 px-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={sec.teacherId}
-                        aria-label={`Asignar docente a ${sub?.name}`}
-                        onChange={async (e) => {
-                          setWorkloadError(null)
-                          const res = await assignTeacher(sec.id, e.target.value)
-                          if (!res.ok && res.error) {
-                            setWorkloadError(res.error)
-                          }
-                        }}
-                        className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
-                      >
-                        {db.teachers.map((t) => {
-                          const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
-                          return (
-                            <option key={t.id} value={t.id}>
-                              {t.fullName} ({hrs}/{t.maxWeeklyHours}h)
-                            </option>
-                          )
-                        })}
-                      </select>
-                      <button type="button" onClick={() => { setScheduleEditId(sec.id); setNewRoom(sec.room); setNewScheduleBlocks(sec.scheduleBlocks.length ? sec.scheduleBlocks.map((block) => ({ ...block })) : makeDefaultSchedule(sub?.weeklyHours || 4, sec.room)) }} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-unaj-800 hover:bg-unaj-50 inline-flex items-center gap-1"><CalendarDays size={13}/> Horario</button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div className="institutional-card p-4 sm:p-5">
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-3">Asignatura</th>
+                  <th className="py-3 px-3">Sección</th>
+                  <th className="py-3 px-3">Horas/sem</th>
+                  <th className="py-3 px-3">Aula</th>
+                  <th className="py-3 px-3">Horario asignado</th>
+                  <th className="py-3 px-3">Docente asignado (Control de tope máximo)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {activeSections.map((sec) => {
+                  const sub = db.subjects.find((s) => s.id === sec.subjectId)
+                  return (
+                    <tr key={sec.id}>
+                      <td className="py-3 px-3">
+                        <div className="font-bold text-slate-900">{sub?.name}</div>
+                        <div className="text-xs text-slate-500">{sub?.code} · {sub?.school}</div>
+                      </td>
+                      <td className="py-3 px-3 font-semibold">{sec.section}</td>
+                      <td className="py-3 px-3 font-bold text-unaj-800">{sub?.weeklyHours} h</td>
+                      <td className="py-3 px-3 text-xs">{sec.room}</td>
+                      <td className="max-w-56 py-3 px-3 text-xs text-slate-600 whitespace-normal">{sec.scheduleText || sec.scheduleBlocks.map((block) => `${block.dayName} ${toTimeInput(block.startHour)}–${toTimeInput(block.startHour + block.durationHours)}`).join(' / ')}</td>
+                      <td className="py-3 px-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={sec.teacherId}
+                          aria-label={`Asignar docente a ${sub?.name}`}
+                          onChange={async (e) => {
+                            setWorkloadError(null)
+                            const res = await assignTeacher(sec.id, e.target.value)
+                            if (!res.ok && res.error) {
+                              setWorkloadError(res.error)
+                            }
+                          }}
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
+                        >
+                          {db.teachers.map((t) => {
+                            const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
+                            return (
+                              <option key={t.id} value={t.id}>
+                                {t.fullName} ({hrs}/{t.maxWeeklyHours}h)
+                              </option>
+                            )
+                          })}
+                        </select>
+                        <button type="button" onClick={() => { setScheduleEditId(sec.id); setNewRoom(sec.room); setNewScheduleBlocks(sec.scheduleBlocks.length ? sec.scheduleBlocks.map((block) => ({ ...block })) : makeDefaultSchedule(sub?.weeklyHours || 4, sec.room)) }} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-unaj-800 hover:bg-unaj-50 inline-flex items-center gap-1"><CalendarDays size={13}/> Horario</button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="md:hidden space-y-3">
+            {activeSections.map((sec) => {
+              const sub = db.subjects.find((s) => s.id === sec.subjectId)
+              return (
+                <div key={sec.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900">{sub?.name}</div>
+                      <div className="text-xs text-slate-500">{sub?.code} · Sec. {sec.section} · {sec.room}</div>
+                    </div>
+                    <span className="shrink-0 rounded-lg bg-unaj-50 px-2 py-0.5 text-xs font-bold text-unaj-800">
+                      {sub?.weeklyHours} h/sem
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    {sec.scheduleText || sec.scheduleBlocks.map((block) => `${block.dayName} ${toTimeInput(block.startHour)}–${toTimeInput(block.startHour + block.durationHours)}`).join(' / ')}
+                  </div>
+                  <div className="flex flex-col gap-2 pt-1">
+                    <select
+                      value={sec.teacherId}
+                      aria-label={`Asignar docente móvil a ${sub?.name}`}
+                      onChange={async (e) => {
+                        setWorkloadError(null)
+                        const res = await assignTeacher(sec.id, e.target.value)
+                        if (!res.ok && res.error) setWorkloadError(res.error)
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                    >
+                      {db.teachers.map((t) => {
+                        const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
+                        return (
+                          <option key={t.id} value={t.id}>
+                            {t.fullName} ({hrs}/{t.maxWeeklyHours}h)
+                          </option>
+                        )
+                      })}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScheduleEditId(sec.id)
+                        setNewRoom(sec.room)
+                        setNewScheduleBlocks(sec.scheduleBlocks.length ? sec.scheduleBlocks.map((block) => ({ ...block })) : makeDefaultSchedule(sub?.weeklyHours || 4, sec.room))
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-white py-2 text-xs font-bold text-unaj-800 hover:bg-unaj-50 inline-flex items-center justify-center gap-1.5"
+                    >
+                      <CalendarDays size={14} /> Editar horario
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
         <Modal open={createSectionOpen} onClose={() => setCreateSectionOpen(false)} title="Crear sección y asignar docente" wide>
           <form onSubmit={async (e) => {
@@ -342,56 +400,98 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
           subtitle="Evalúa la completitud de los sílabos enviados por los docentes para aprobarlos u observarlos."
         />
 
-        <div className="institutional-card p-5 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-3">Curso</th>
-                <th className="py-3 px-3">Docente</th>
-                <th className="py-3 px-3">Completitud</th>
-                <th className="py-3 px-3">Estado</th>
-                <th className="py-3 px-3 text-right">Dictamen</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {db.syllabi.map((syl) => {
-                const sec = db.sections.find((s) => s.id === syl.sectionId)
-                const sub = db.subjects.find((s) => s.id === sec?.subjectId)
-                const teacher = db.teachers.find((t) => t.id === sec?.teacherId)
-                const pct = calculateSyllabusProgress(syl)
-                return (
-                  <tr key={syl.id}>
-                    <td className="py-3 px-3">
-                      <div className="font-bold text-slate-900">{sub?.name}</div>
-                      <div className="text-xs text-slate-500">{sub?.code} · Sec. {sec?.section}</div>
-                    </td>
-                    <td className="py-3 px-3 text-xs font-medium">{teacher?.shortName}</td>
-                    <td className="py-3 px-3 font-bold text-unaj-800">{pct}%</td>
-                    <td className="py-3 px-3"><StatusBadge status={syl.status} /></td>
-                    <td className="py-3 px-3 text-right space-x-2">
-                      <button type="button" onClick={() => setViewSyllabusId(syl.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 hover:bg-unaj-100 text-unaj-800 px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1">
-                        <Eye size={13} /> Ver sílabo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => reviewSyllabus(syl.id, 'Aprobado')}
-                        className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Check size={13} /> Aprobar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })}
-                        className="rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-2.5 py-1 text-xs font-bold"
-                      >
-                        Observar
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div className="institutional-card p-4 sm:p-5">
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-3">Curso</th>
+                  <th className="py-3 px-3">Docente</th>
+                  <th className="py-3 px-3">Completitud</th>
+                  <th className="py-3 px-3">Estado</th>
+                  <th className="py-3 px-3 text-right">Dictamen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {db.syllabi.map((syl) => {
+                  const sec = db.sections.find((s) => s.id === syl.sectionId)
+                  const sub = db.subjects.find((s) => s.id === sec?.subjectId)
+                  const teacher = db.teachers.find((t) => t.id === sec?.teacherId)
+                  const pct = calculateSyllabusProgress(syl)
+                  return (
+                    <tr key={syl.id}>
+                      <td className="py-3 px-3">
+                        <div className="font-bold text-slate-900">{sub?.name}</div>
+                        <div className="text-xs text-slate-500">{sub?.code} · Sec. {sec?.section}</div>
+                      </td>
+                      <td className="py-3 px-3 text-xs font-medium">{teacher?.shortName}</td>
+                      <td className="py-3 px-3 font-bold text-unaj-800">{pct}%</td>
+                      <td className="py-3 px-3"><StatusBadge status={syl.status} /></td>
+                      <td className="py-3 px-3">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <button type="button" onClick={() => setViewSyllabusId(syl.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 hover:bg-unaj-100 text-unaj-800 px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1">
+                            <Eye size={13} /> Ver sílabo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => reviewSyllabus(syl.id, 'Aprobado')}
+                            className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <Check size={13} /> Aprobar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })}
+                            className="rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-2.5 py-1 text-xs font-bold"
+                          >
+                            Observar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="md:hidden space-y-3">
+            {db.syllabi.map((syl) => {
+              const sec = db.sections.find((s) => s.id === syl.sectionId)
+              const sub = db.subjects.find((s) => s.id === sec?.subjectId)
+              const teacher = db.teachers.find((t) => t.id === sec?.teacherId)
+              const pct = calculateSyllabusProgress(syl)
+              return (
+                <div key={syl.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900">{sub?.name}</div>
+                      <div className="text-xs text-slate-500">{sub?.code} · Sec. {sec?.section} · {teacher?.shortName}</div>
+                    </div>
+                    <StatusBadge status={syl.status} />
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-slate-500">Completitud:</span>
+                    <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div className="h-full bg-unaj-700 rounded-full" style={{ width: `${pct}%` }} />
+                    </div>
+                    <strong className="text-unaj-900">{pct}%</strong>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <button type="button" onClick={() => setViewSyllabusId(syl.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 text-unaj-800 py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1">
+                      <Eye size={13} /> Ver
+                    </button>
+                    <button type="button" onClick={() => reviewSyllabus(syl.id, 'Aprobado')} className="rounded-lg bg-emerald-600 text-white py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1">
+                      <Check size={13} /> Aprobar
+                    </button>
+                    <button type="button" onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })} className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 py-1.5 text-xs font-bold">
+                      Observar
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
 
         <Modal open={Boolean(observeModal)} onClose={() => setObserveModal(null)} title={`Observar sílabo · ${observeModal?.name || ''}`}>
@@ -458,65 +558,108 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
         title="Control de actas de calificaciones"
         subtitle="Supervisa el estado de cierre y validación de actas de todas las secciones."
       />
-      <div className="institutional-card p-5 overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-              <th className="py-3 px-3">Curso / Sección</th>
-              <th className="py-3 px-3">Docente</th>
-              <th className="py-3 px-3">Estado</th>
-              <th className="py-3 px-3">Verificación</th>
-              <th className="py-3 px-3 text-right">Revisión</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-sm">
-            {db.acts.map((act) => {
-              const sec = db.sections.find((s) => s.id === act.sectionId)
-              const sub = db.subjects.find((s) => s.id === sec?.subjectId)
-              const teacher = db.teachers.find((t) => t.id === sec?.teacherId)
-              return (
-                <tr key={act.id}>
-                  <td className="py-3 px-3">
-                    <div className="font-bold text-slate-900">{sub?.name}</div>
-                    <div className="text-xs text-slate-500">Sec. {sec?.section} · {act.periodCode}</div>
-                  </td>
-                  <td className="py-3 px-3 text-xs">{teacher?.shortName}</td>
-                  <td className="py-3 px-3"><StatusBadge status={act.status} /></td>
-                  <td className="py-3 px-3 text-xs font-mono text-emerald-700">
-                    {act.verificationCode ? (
-                      <span className="inline-flex items-center gap-1 font-bold">
-                        <ShieldCheck size={13} /> {act.verificationCode}
-                      </span>
-                    ) : '—'}
-                  </td>
-                  <td className="py-3 px-3 text-right space-x-2">
-                    <button type="button" onClick={() => setViewActId(act.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 hover:bg-unaj-100 text-unaj-800 px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1">
-                      <Eye size={13} /> Ver acta
-                    </button>
-                    {act.status !== 'Cerrada' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => reviewActByDirector(act.id, 'Lista para cierre')}
-                          className="rounded-lg bg-unaj-800 text-white px-2.5 py-1 text-xs font-bold"
-                        >
-                          Habilitar cierre
+      <div className="institutional-card p-4 sm:p-5">
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-3 px-3">Curso / Sección</th>
+                <th className="py-3 px-3">Docente</th>
+                <th className="py-3 px-3">Estado</th>
+                <th className="py-3 px-3">Verificación</th>
+                <th className="py-3 px-3 text-right">Revisión</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {db.acts.map((act) => {
+                const sec = db.sections.find((s) => s.id === act.sectionId)
+                const sub = db.subjects.find((s) => s.id === sec?.subjectId)
+                const teacher = db.teachers.find((t) => t.id === sec?.teacherId)
+                return (
+                  <tr key={act.id}>
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900">{sub?.name}</div>
+                      <div className="text-xs text-slate-500">Sec. {sec?.section} · {act.periodCode}</div>
+                    </td>
+                    <td className="py-3 px-3 text-xs">{teacher?.shortName}</td>
+                    <td className="py-3 px-3"><StatusBadge status={act.status} /></td>
+                    <td className="py-3 px-3 text-xs font-mono text-emerald-700">
+                      {act.verificationCode ? (
+                        <span className="inline-flex items-center gap-1 font-bold">
+                          <ShieldCheck size={13} /> {act.verificationCode}
+                        </span>
+                      ) : '—'}
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button type="button" onClick={() => setViewActId(act.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 hover:bg-unaj-100 text-unaj-800 px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1">
+                          <Eye size={13} /> Ver acta
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => reviewActByDirector(act.id, 'Observada', 'Verificación solicitada por Dirección de Escuela.')}
-                          className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 px-2.5 py-1 text-xs font-bold"
-                        >
-                          Observar
-                        </button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                        {act.status !== 'Cerrada' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => reviewActByDirector(act.id, 'Lista para cierre')}
+                              className="rounded-lg bg-unaj-800 text-white px-2.5 py-1 text-xs font-bold"
+                            >
+                              Habilitar cierre
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => reviewActByDirector(act.id, 'Observada', 'Verificación solicitada por Dirección de Escuela.')}
+                              className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 px-2.5 py-1 text-xs font-bold"
+                            >
+                              Observar
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="md:hidden space-y-3">
+          {db.acts.map((act) => {
+            const sec = db.sections.find((s) => s.id === act.sectionId)
+            const sub = db.subjects.find((s) => s.id === sec?.subjectId)
+            const teacher = db.teachers.find((t) => t.id === sec?.teacherId)
+            return (
+              <div key={act.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900">{sub?.name}</div>
+                    <div className="text-xs text-slate-500">Sec. {sec?.section} · {act.periodCode} · {teacher?.shortName}</div>
+                  </div>
+                  <StatusBadge status={act.status} />
+                </div>
+                {act.verificationCode && (
+                  <div className="unaj-seal rounded-lg px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5">
+                    <ShieldCheck size={13} /> {act.verificationCode}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button type="button" onClick={() => setViewActId(act.id)} className="flex-1 rounded-lg border border-unaj-200 bg-unaj-50 text-unaj-800 py-1.5 px-2 text-xs font-bold inline-flex items-center justify-center gap-1">
+                    <Eye size={13} /> Ver acta
+                  </button>
+                  {act.status !== 'Cerrada' && (
+                    <>
+                      <button type="button" onClick={() => reviewActByDirector(act.id, 'Lista para cierre')} className="flex-1 rounded-lg bg-unaj-800 text-white py-1.5 px-2 text-xs font-bold">
+                        Habilitar cierre
+                      </button>
+                      <button type="button" onClick={() => reviewActByDirector(act.id, 'Observada', 'Verificación solicitada por Dirección de Escuela.')} className="flex-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 py-1.5 px-2 text-xs font-bold">
+                        Observar
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
       </div>
       <Modal open={Boolean(selectedAct)} onClose={() => setViewActId(null)} title={`Acta · ${selectedActSubject?.name || ''}`} wide>
         {selectedAct && selectedActSection && (
@@ -537,22 +680,21 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
             {selectedAct.observationNote && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>Observación:</b> {selectedAct.observationNote}</div>}
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-left border-collapse text-xs">
-                <thead><tr className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><th className="px-3 py-2.5">Código</th><th className="px-3 py-2.5">Estudiante</th>{selectedActEvaluations.map((ev) => <th key={ev.id} className="px-3 py-2.5">{ev.name}<span className="block normal-case">{ev.weight}%</span></th>)}<th className="px-3 py-2.5">Promedio</th></tr></thead>
+                <thead><tr className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500"><th className="px-3 py-2.5">Código</th><th className="px-3 py-2.5">Estudiante</th>{selectedActEvaluations.map((ev) => <th key={ev.id} className="px-3 py-2.5">{ev.name}<span className="block normal-case">{ev.weight}%</span></th>)}<th className="px-3 py-2.5">Promedio</th><th className="px-3 py-2.5">Estado</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {selectedActSection.enrolledStudentIds.map((studentId) => {
                     const student = db.students.find((st) => st.id === studentId)
                     if (!student) return null
                     const scores = selectedActGrades?.scores[studentId] || {}
-                    const available = selectedActEvaluations.filter((ev) => typeof scores[ev.id] === 'number')
-                    const weightTotal = available.reduce((sum, ev) => sum + ev.weight, 0)
-                    const average = weightTotal ? (available.reduce((sum, ev) => sum + Number(scores[ev.id]) * ev.weight, 0) / weightTotal).toFixed(2) : '—'
-                    return <tr key={studentId}><td className="px-3 py-2 text-slate-500">{student.code}</td><td className="px-3 py-2 font-semibold text-slate-800">{student.fullName}</td>{selectedActEvaluations.map((ev) => <td key={ev.id} className="px-3 py-2 text-slate-700">{typeof scores[ev.id] === 'number' ? scores[ev.id] : '—'}</td>)}<td className="px-3 py-2 font-bold text-unaj-800">{average}</td></tr>
+                    const calc = calculateStudentAverage(studentId, selectedActEvaluations, selectedActGrades)
+                    const average = calc.average !== null ? calc.average.toFixed(1) : '—'
+                    return <tr key={studentId}><td className="px-3 py-2 text-slate-500 font-mono">{student.code}</td><td className="px-3 py-2 font-semibold text-slate-800">{student.fullName}</td>{selectedActEvaluations.map((ev) => <td key={ev.id} className="px-3 py-2 text-slate-700">{typeof scores[ev.id] === 'number' ? scores[ev.id] : '—'}</td>)}<td className={`px-3 py-2 font-bold ${calc.average !== null && calc.average < 11 ? 'text-rose-600' : 'text-unaj-800'}`}>{average}</td><td className="px-3 py-2"><StatusBadge status={calc.status} /></td></tr>
                   })}
-                  {selectedActSection.enrolledStudentIds.length === 0 && <tr><td colSpan={selectedActEvaluations.length + 3} className="px-3 py-8 text-center text-slate-500">Esta sección aún no tiene estudiantes matriculados.</td></tr>}
+                  {selectedActSection.enrolledStudentIds.length === 0 && <tr><td colSpan={selectedActEvaluations.length + 4} className="px-3 py-8 text-center text-slate-500">Esta sección aún no tiene estudiantes matriculados.</td></tr>}
                 </tbody>
               </table>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 no-print">
               <button type="button" onClick={() => window.print()} className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5"><Download size={14}/> Imprimir / guardar PDF</button>
               <button type="button" onClick={() => setViewActId(null)} className="rounded-xl bg-unaj-800 px-4 py-2 text-xs font-bold text-white">Cerrar vista</button>
             </div>

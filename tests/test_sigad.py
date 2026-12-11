@@ -159,4 +159,115 @@ def test_docente_session_attendance_syllabus_and_student_query(client):
     data = boot.get_json()
     assert any(s['topic'] == 'Recursividad en Python' for s in data['sessions'])
     assert any(r['date'] == '2026-11-18' for r in data['attendanceRecords'])
+    # P1-7: Unpublished section grades (sec-prog1) must be hidden from students
+    assert data['gradeStates']['sec-prog1']['published'] is False
+    assert data['gradeStates']['sec-prog1']['scores'] == {}
+    # Published section grades (sec-mat) only include the logged-in student
+    assert data['gradeStates']['sec-mat']['published'] is True
+    assert list(data['gradeStates']['sec-mat']['scores'].keys()) == ['est-1']
+
+
+def test_p1_period_activation_soft_delete_and_validations(client):
+    c, _ = client
+    login_as(c, 'ADM-00012', 'Admin2026!')
+
+    # P1-2: Activating 2026-I must actually take effect in serializer
+    act_res = c.post('/api/periods/per-2026-1/activate')
+    assert act_res.status_code == 200
+    act_data = act_res.get_json()
+    assert act_data['activePeriodCode'] == '2026-I'
+    p1 = next(p for p in act_data['periods'] if p['id'] == 'per-2026-1')
+    assert p1['status'] == 'Activo'
+
+    # Restore 2026-II as active
+    assert c.post('/api/periods/per-2026-2/activate').status_code == 200
+
+    # P1-5: Invalid period dates/status rejected cleanly with 400
+    assert c.post('/api/periods', json={
+        'code': '2027-BAD', 'name': 'Bad', 'startDate': '2027-07-01', 'endDate': '2027-03-01', 'status': 'Planificado'
+    }).status_code == 400
+    assert c.post('/api/periods', json={
+        'code': '2027-BAD2', 'name': 'Bad', 'startDate': '2027-03-01', 'endDate': '2027-07-01', 'status': 'Invalido'
+    }).status_code == 400
+
+    # P1-5: Zero credits or non-int rejected with 400 (not silently turned into 3)
+    assert c.post('/api/subjects', json={
+        'code': 'IS-ZERO', 'name': 'Zero', 'school': 'Ingeniería de Sistemas', 'semester': 'I', 'credits': 0, 'weeklyHours': 4
+    }).status_code == 400
+    assert c.post('/api/subjects', json={
+        'code': 'IS-ABC', 'name': 'BadInt', 'school': 'Ingeniería de Sistemas', 'semester': 'I', 'credits': 'abc', 'weeklyHours': 4
+    }).status_code == 400
+
+    # P1-3 & P1-10: Create teacher with custom initial password, login, then soft delete and verify login blocked
+    ct = c.post('/api/teachers', json={
+        'code': 'DOC-900',
+        'fullName': 'Mg. Nuevo Docente',
+        'email': 'nuevo.docente@unaj.edu.pe',
+        'school': 'Ingeniería de Sistemas',
+        'maxWeeklyHours': 16,
+        'password': 'TempPass2026!',
+    })
+    assert ct.status_code == 201
+    new_teacher = next(t for t in ct.get_json()['teachers'] if t['code'] == 'DOC-900')
+    assert login_as(c, 'DOC-900', 'TempPass2026!').status_code == 200
+
+    # P1-10: Change password works and rejects wrong current password
+    assert c.patch('/api/auth/change-password', json={
+        'currentPassword': 'WrongPassword1!', 'newPassword': 'NewSecure2026!'
+    }).status_code == 400
+    assert c.patch('/api/auth/change-password', json={
+        'currentPassword': 'TempPass2026!', 'newPassword': 'NewSecure2026!'
+    }).status_code == 200
+    assert login_as(c, 'DOC-900', 'NewSecure2026!').status_code == 200
+
+    # Soft delete teacher disables linked User login
+    login_as(c, 'ADM-00012', 'Admin2026!')
+    assert c.delete(f'/api/teachers/{new_teacher["id"]}').status_code == 200
+    assert login_as(c, 'DOC-900', 'NewSecure2026!').status_code == 401
+
+    # P1-10: Recovery request endpoint accepts valid institutional email and rejects invalid
+    assert c.post('/api/auth/recovery-request', json={'email': 'test@gmail.com'}).status_code == 400
+    assert c.post('/api/auth/recovery-request', json={'email': 'carlos.quispe@unaj.edu.pe'}).status_code == 200
+
+
+def test_p1_schedule_conflict_pdf_escaping_grades_and_act_preconditions(client):
+    c, _ = client
+    login_as(c, 'DIR-00041', 'Director2026!')
+
+    # P1-4: Reassigning a teacher with overlapping schedule must fail with 400
+    upd = c.patch('/api/sections/sec-est/schedule', json={
+        'room': 'Aula 108',
+        'scheduleBlocks': [
+            {'dayIndex': 1, 'dayName': 'Martes', 'startHour': 15, 'durationHours': 2, 'room': 'Aula 108', 'type': 'Teoría'},
+            {'dayIndex': 3, 'dayName': 'Jueves', 'startHour': 15, 'durationHours': 2, 'room': 'Aula 108', 'type': 'Práctica'},
+        ],
+    })
+    assert upd.status_code == 200
+    conflict_assign = c.patch('/api/sections/sec-est/assign-teacher', json={'teacherId': 'doc-2'})
+    assert conflict_assign.status_code == 400
+    assert 'conflicto de horario' in conflict_assign.get_json()['error'].lower()
+
+    # P1-6: ReportLab XML special chars in period param must NOT crash with 500
+    xml_pdf = c.get('/api/reports/export?type=cursos_dictados&format=pdf&period=2026<bad&tag>')
+    assert xml_pdf.status_code == 200
+    assert xml_pdf.data.startswith(b'%PDF-')
+
+    # P1-5 & P1-8: NaN / non-numeric grades, cross-section eval_id, and act closure preconditions
+    login_as(c, 'DOC-00125', 'Docente2026!')
+    assert c.put('/api/grades/sec-prog1', json={'scores': {'est-1': {'ev-p1-1': 'NaN'}}}).status_code == 400
+    assert c.put('/api/grades/sec-prog1', json={'scores': {'est-1': {'ev-p1-1': 'abc'}}}).status_code == 400
+    assert c.put('/api/grades/sec-prog1', json={'scores': {'est-1': {'ev-mat-1': 10}}}).status_code == 400
+    assert c.post('/api/evaluations', json={
+        'sectionId': 'sec-prog1', 'name': 'Bad', 'type': 'Invalido', 'unit': 'U1', 'scheduledDate': '2026-12-10', 'weight': 10
+    }).status_code == 400
+
+    # P1-8: Closing an Observada act (act-est) or Pendiente act with missing grades (act-prog1) must fail
+    assert c.post('/api/acts/act-est/close').status_code == 400
+    assert c.post('/api/acts/act-prog1/close').status_code == 400
+    assert c.post('/api/acts/act-prog1/confirm').status_code == 200
+    # Still missing est-8 ev-p1-3 -> close must fail until completed
+    assert c.post('/api/acts/act-prog1/close').status_code == 400
+    assert c.put('/api/grades/sec-prog1', json={'scores': {'est-8': {'ev-p1-3': 16}}}).status_code == 200
+    assert c.post('/api/acts/act-prog1/close').status_code == 200
+
 

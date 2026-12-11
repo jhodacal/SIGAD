@@ -347,30 +347,53 @@ export function ReportsPage() {
         {loadingPreview ? (
           <div className="py-10 text-center text-sm text-slate-500">Generando vista previa...</div>
         ) : preview && preview.rows.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  {preview.headers.map((h) => (
-                    <th key={h} className="py-2.5 px-3 whitespace-nowrap">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
-                {preview.rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/70">
-                    {row.map((cell, cIdx) => (
-                      <td key={cIdx} className="py-2.5 px-3 text-slate-800">
-                        {cell}
-                      </td>
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    {preview.headers.map((h) => (
+                      <th key={h} className="py-2.5 px-3 whitespace-nowrap">
+                        {h}
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                  {preview.rows.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50/70">
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="py-2.5 px-3 text-slate-800">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="md:hidden space-y-3">
+              {preview.rows.map((row, idx) => (
+                <div key={idx} className="rounded-xl border border-slate-200 p-3.5 space-y-2">
+                  <div className="font-bold text-sm text-slate-900">
+                    {row[1] ?? row[0]}
+                    {row[1] && <span className="ml-1.5 text-xs font-mono text-unaj-700">({row[0]})</span>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+                    {preview.headers.map((header, cIdx) => {
+                      if (cIdx <= 1 && row[1]) return null
+                      return (
+                        <div key={header} className="min-w-0">
+                          <span className="block text-[10px] font-bold uppercase text-slate-400 truncate">{header}</span>
+                          <span className="font-semibold text-slate-800 break-words">{row[cIdx]}</span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         ) : (
           <div className="py-8 text-center text-sm text-slate-500">
             No existen registros para los filtros seleccionados.

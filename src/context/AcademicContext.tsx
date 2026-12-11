@@ -65,6 +65,8 @@ interface AcademicContextValue {
   refreshDatabase: (expectedRole?: UserRole) => Promise<boolean>
   login: (username: string, password: string, remember?: boolean) => Promise<{ ok: boolean; error?: string }>
   logout: () => Promise<void>
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>
+  requestPasswordRecovery: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>
   switchDemoRole: (role: UserRole) => Promise<void>
   updateTeacherContact: (email: string, phone: string) => Promise<boolean>
   createPeriod: (payload: Omit<AcademicPeriod, 'id'>) => Promise<boolean>
@@ -90,6 +92,7 @@ interface AcademicContextValue {
     academicDegree: string
     specialty: string
     maxWeeklyHours: number
+    password?: string
   }) => Promise<boolean>
   deleteTeacher: (id: string) => Promise<boolean>
   createStudent: (payload: {
@@ -98,6 +101,7 @@ interface AcademicContextValue {
     email: string
     school: string
     semester: string
+    password?: string
   }) => Promise<boolean>
   deleteStudent: (id: string) => Promise<boolean>
   createSection: (payload: {
@@ -348,6 +352,30 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
     setRole('docente')
   }, [])
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      try {
+        const res = await apiClient.changePassword(currentPassword, newPassword)
+        notify(res.message || 'Contraseña actualizada correctamente.', 'success')
+        return { ok: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'No se pudo cambiar la contraseña.'
+        return { ok: false, error: msg }
+      }
+    },
+    [notify]
+  )
+
+  const requestPasswordRecovery = useCallback(async (email: string) => {
+    try {
+      const res = await apiClient.requestPasswordRecovery(email)
+      return { ok: true, message: res.message }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo registrar la solicitud de recuperación.'
+      return { ok: false, error: msg }
+    }
+  }, [])
+
   const switchDemoRole = useCallback(
     async (targetRole: UserRole) => {
       const account = DEMO_ACCOUNTS[targetRole]
@@ -380,6 +408,8 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
     refreshDatabase,
     login,
     logout,
+    changePassword,
+    requestPasswordRecovery,
     switchDemoRole,
     updateTeacherContact: (email, phone) =>
       runMutation(

@@ -43,7 +43,13 @@ export function StudentPage({
   const { db, currentStudent, notify, refreshDatabase } = useAcademic()
 
   useEffect(() => {
-    if (activePage !== 'Actividades académicas') return
+    if (
+      activePage !== 'Actividades académicas' &&
+      activePage !== 'Mis calificaciones' &&
+      activePage !== 'Mi resumen'
+    ) {
+      return
+    }
 
     let refreshing = false
     const refresh = () => {
@@ -55,7 +61,7 @@ export function StudentPage({
     }
 
     refresh()
-    const interval = window.setInterval(refresh, 10_000)
+    const interval = window.setInterval(refresh, 15_000)
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
 
@@ -77,33 +83,50 @@ export function StudentPage({
   )
 
   const courseSummaries = useMemo(() => {
-    return enrolledSections.map((sec) => {
-      const sub = db.subjects.find((s) => s.id === sec.subjectId)!
-      const teacher = db.teachers.find((t) => t.id === sec.teacherId)
-      const evals = db.evaluations.filter((e) => e.sectionId === sec.id)
-      const gradeState = db.gradeStates[sec.id]
-      const gradeCalc = calculateStudentAverage(currentStudent.id, evals, gradeState)
-      const sesProgress = calculateSectionSessionProgress(sec, db.sessions)
-      const attSummary = calculateStudentAttendanceSummary(currentStudent.id, sec.id, db.attendanceRecords)
-      const recentSessions = db.sessions.filter((s) => s.sectionId === sec.id).slice(0, 3)
+    return enrolledSections
+      .map((sec) => {
+        const sub = db.subjects.find((s) => s.id === sec.subjectId)
+        if (!sub) return null
+        const teacher = db.teachers.find((t) => t.id === sec.teacherId)
+        const evals = db.evaluations.filter((e) => e.sectionId === sec.id)
+        const rawGradeState = db.gradeStates[sec.id]
+        const isPublished = Boolean(rawGradeState?.published)
+        const gradeState = isPublished ? rawGradeState : undefined
+        const gradeCalc = isPublished
+          ? calculateStudentAverage(currentStudent.id, evals, gradeState)
+          : {
+              average: null,
+              hasMissing: true,
+              isValidWeights: evals.reduce((s, e) => s + Number(e.weight || 0), 0) === 100,
+              totalWeight: evals.reduce((s, e) => s + Number(e.weight || 0), 0),
+              status: 'Pendiente' as const,
+            }
+        const sesProgress = calculateSectionSessionProgress(sec, db.sessions)
+        const attSummary = calculateStudentAttendanceSummary(currentStudent.id, sec.id, db.attendanceRecords)
+        const recentSessions = db.sessions.filter((s) => s.sectionId === sec.id).slice(0, 3)
 
-      return {
-        sec,
-        sub,
-        teacher,
-        evals,
-        gradeState,
-        gradeCalc,
-        sesProgress,
-        attSummary,
-        recentSessions,
-      }
-    })
+        return {
+          sec,
+          sub,
+          teacher,
+          evals,
+          isPublished,
+          gradeState,
+          gradeCalc,
+          sesProgress,
+          attSummary,
+          recentSessions,
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
   }, [enrolledSections, db, currentStudent.id])
 
   const overallAvg = useMemo(() => {
-    const valid = courseSummaries.map((c) => c.gradeCalc.average).filter((v): v is number => v !== null)
-    if (!valid.length) return 0
+    const valid = courseSummaries
+      .filter((c) => c.isPublished)
+      .map((c) => c.gradeCalc.average)
+      .filter((v): v is number => v !== null)
+    if (!valid.length) return null
     return Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(1))
   }, [courseSummaries])
 
@@ -117,7 +140,8 @@ export function StudentPage({
     return db.evaluations
       .filter((e) => enrolledIds.has(e.sectionId))
       .map((evaluation) => {
-        const rawScore = db.gradeStates[evaluation.sectionId]?.scores[currentStudent.id]?.[evaluation.id]
+        const secGrade = db.gradeStates[evaluation.sectionId]
+        const rawScore = secGrade?.published ? secGrade.scores[currentStudent.id]?.[evaluation.id] : undefined
         const hasStudentScore =
           rawScore !== undefined && rawScore !== null && rawScore !== '' && Number.isFinite(Number(rawScore))
 
@@ -133,10 +157,11 @@ export function StudentPage({
       .sort((a, b) => a.scheduledDate.localeCompare(b.scheduledDate))
   }, [db.evaluations, db.gradeStates, enrolledSections, currentStudent.id])
 
-  const gradeOverview = (() => {
+  const gradeOverview = useMemo(() => {
     const approvedCount = courseSummaries.filter(
-      (c) => c.gradeCalc.average !== null && c.gradeCalc.average >= PASSING_MIN
+      (c) => c.isPublished && c.gradeCalc.average !== null && c.gradeCalc.average >= PASSING_MIN
     ).length
+    const publishedCount = courseSummaries.filter((c) => c.isPublished).length
 
     let totalEvals = 0
     let gradedEvals = 0
@@ -144,10 +169,11 @@ export function StudentPage({
 
     for (const c of courseSummaries) {
       totalEvals += c.evals.length
+      if (!c.isPublished) continue
       let courseMax: number | null = null
       for (const ev of c.evals) {
         const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
-        if (raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))) {
+        if (raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) {
           gradedEvals += 1
           const num = Number(raw)
           if (courseMax === null || num > courseMax) courseMax = num
@@ -166,16 +192,17 @@ export function StudentPage({
     }
 
     const gradedPct = totalEvals > 0 ? Math.round((gradedEvals / totalEvals) * 100) : 0
-    const diffFromMin = Number((overallAvg - PASSING_MIN).toFixed(1))
+    const diffFromMin = overallAvg !== null ? Number((overallAvg - PASSING_MIN).toFixed(1)) : null
 
     return {
       approvedCount,
+      publishedCount,
       totalCourses: courseSummaries.length,
       gradedPct,
       diffFromMin,
       bestCourse,
     }
-  })()
+  }, [courseSummaries, currentStudent.id, overallAvg])
 
   if (activePage === 'Mi resumen') {
     return (
@@ -192,7 +219,7 @@ export function StudentPage({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard label="Cursos matriculados" value={courseSummaries.length} note={`Periodo ${db.activePeriodCode}`} icon={BookOpen} color="blue" onClick={() => onNavigate('Mis cursos')} />
-          <StatCard label="Promedio ponderado" value={overallAvg.toFixed(1)} note="Escala vigesimal (0–20)" icon={Award} color="indigo" onClick={() => onNavigate('Mis calificaciones')} />
+          <StatCard label="Promedio ponderado" value={overallAvg !== null ? overallAvg.toFixed(1) : '—'} note="Solo notas publicadas (0–20)" icon={Award} color="indigo" onClick={() => onNavigate('Mis calificaciones')} />
           <StatCard label="Asistencia promedio" value={`${overallAtt}%`} note="Consolidado de sesiones" icon={Users} color="emerald" progress={overallAtt} onClick={() => onNavigate('Mi asistencia')} />
           <StatCard label="Actividades registradas" value={upcomingActivities.length} note="Prácticas, trabajos y exámenes" icon={ClipboardCheck} color="sky" onClick={() => onNavigate('Actividades académicas')} />
         </div>
@@ -210,10 +237,10 @@ export function StudentPage({
                     </div>
                     <div className="text-right">
                       <span className="text-base font-extrabold text-unaj-900">
-                        {c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—'}
+                        {c.isPublished && c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—'}
                       </span>
                       <div className="text-[11px] text-slate-500">
-                        {c.gradeState?.published ? 'Publicado' : 'Parcial'}
+                        {c.isPublished ? 'Publicado' : 'Sin publicar'}
                       </div>
                     </div>
                   </div>
@@ -311,6 +338,16 @@ export function StudentPage({
 
   const handleDownloadBoleta = () => {
     const rows = courseSummaries.map((c) => {
+      if (!c.isPublished) {
+        return [
+          `${c.sub.code} · Sec. ${c.sec.section}`,
+          c.sub.name,
+          c.teacher?.fullName || '—',
+          'Pendiente de publicación por el docente',
+          '—',
+          'Pendiente',
+        ]
+      }
       const detail = c.evals
         .map((ev) => {
           const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
@@ -331,18 +368,18 @@ export function StudentPage({
     downloadInstitutionalDocument({
       filename: `boleta_notas_${currentStudent.code}_${db.activePeriodCode}.html`,
       title: 'Boleta de Calificaciones',
-      subtitle: `Consolidado oficial de evaluaciones y promedios ponderados del periodo ${db.activePeriodCode}.`,
+      subtitle: `Consolidado oficial de evaluaciones publicadas y promedios ponderados del periodo ${db.activePeriodCode}.`,
       period: db.activePeriodCode,
       author: currentStudent.fullName,
       metadata: [
         ['Estudiante', currentStudent.fullName],
         ['Código', currentStudent.code],
         ['Escuela Profesional', currentStudent.school],
-        ['Promedio General', `${overallAvg.toFixed(1)} / 20.0`],
+        ['Promedio General', overallAvg !== null ? `${overallAvg.toFixed(1)} / 20.0` : 'Pendiente'],
       ],
       headers: ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado'],
       rows,
-      footerNote: `Aprobadas: ${gradeOverview.approvedCount} de ${gradeOverview.totalCourses} · Generado desde SIGAD`,
+      footerNote: `Publicadas: ${gradeOverview.publishedCount} de ${gradeOverview.totalCourses} · Aprobadas: ${gradeOverview.approvedCount} · Generado desde SIGAD`,
     })
     notify('Boleta de calificaciones descargada correctamente.', 'success')
   }
@@ -353,7 +390,7 @@ export function StudentPage({
         <PageHeader
           eyebrow="BOLETA DE NOTAS EN VIVO"
           title="Consulta de calificaciones"
-          subtitle="Resumen general del ciclo y aporte proporcional de cada evaluación al promedio final."
+          subtitle="Resumen general del ciclo y aporte proporcional de cada evaluación publicada al promedio final."
           action={
             <button
               type="button"
@@ -375,18 +412,24 @@ export function StudentPage({
               </div>
               <div className="mt-1.5 flex items-baseline gap-1.5">
                 <span className="text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
-                  {overallAvg.toFixed(1)}
+                  {overallAvg !== null ? overallAvg.toFixed(1) : '—'}
                 </span>
                 <span className="text-xs font-semibold text-slate-400">/ 20.0</span>
               </div>
               <p
                 className={`mt-2 text-xs font-medium ${
-                  gradeOverview.diffFromMin >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                  gradeOverview.diffFromMin === null
+                    ? 'text-slate-500'
+                    : gradeOverview.diffFromMin >= 0
+                      ? 'text-emerald-700'
+                      : 'text-rose-600'
                 }`}
               >
-                {gradeOverview.diffFromMin >= 0
-                  ? `+${gradeOverview.diffFromMin.toFixed(1)} puntos sobre nota mínima`
-                  : `${gradeOverview.diffFromMin.toFixed(1)} puntos bajo nota mínima`}
+                {gradeOverview.diffFromMin === null
+                  ? 'Sin calificaciones publicadas aún'
+                  : gradeOverview.diffFromMin >= 0
+                    ? `+${gradeOverview.diffFromMin.toFixed(1)} puntos sobre nota mínima`
+                    : `${gradeOverview.diffFromMin.toFixed(1)} puntos bajo nota mínima`}
               </p>
             </div>
             <div className="h-11 w-11 rounded-xl bg-sky-50 border border-sky-100 text-unaj-700 flex items-center justify-center shrink-0">
@@ -408,7 +451,7 @@ export function StudentPage({
                 </span>
               </div>
               <p className="mt-2 text-xs text-slate-500">
-                {gradeOverview.gradedPct}% de evaluaciones registradas
+                {gradeOverview.publishedCount} de {gradeOverview.totalCourses} con notas publicadas ({gradeOverview.gradedPct}% eval.)
               </p>
             </div>
             <div className="h-11 w-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
@@ -422,7 +465,7 @@ export function StudentPage({
                 Mejor rendimiento
               </div>
               <div className="mt-1.5 text-lg font-extrabold text-slate-900 truncate">
-                {gradeOverview.bestCourse ? gradeOverview.bestCourse.name : 'Sin notas aún'}
+                {gradeOverview.bestCourse ? gradeOverview.bestCourse.name : 'Sin notas publicadas'}
               </div>
               <p className="mt-1.5 text-xs text-slate-500">
                 {gradeOverview.bestCourse
@@ -431,7 +474,7 @@ export function StudentPage({
                         ? ` · Nota máx. ${gradeOverview.bestCourse.maxScore}`
                         : ''
                     }`
-                  : 'Esperando registro de evaluaciones'}
+                  : 'Esperando publicación del docente'}
               </p>
             </div>
             <div className="h-11 w-11 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
@@ -444,9 +487,9 @@ export function StudentPage({
         <div className="space-y-5">
           {courseSummaries.map((c) => {
             const evalItems = c.evals.map((ev, idx) => {
-              const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
-              const hasScore = raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))
-              const numericScore = hasScore ? Number(raw) : null
+              const raw = c.isPublished ? c.gradeState?.scores[currentStudent.id]?.[ev.id] : undefined
+              const hasScore = raw !== undefined && raw !== '' && Number.isFinite(Number(raw))
+              const numericScore = hasScore ? Math.min(20, Math.max(0, Number(raw))) : null
               const contribution = numericScore !== null ? (numericScore * ev.weight) / 100 : 0
               return {
                 ev,
@@ -457,7 +500,9 @@ export function StudentPage({
               }
             })
 
-            const accumulatedPoints = evalItems.reduce((sum, item) => sum + item.contribution, 0)
+            const rawAccumulated = evalItems.reduce((sum, item) => sum + item.contribution, 0)
+            const accumulatedPoints = Math.min(20, rawAccumulated)
+            const scaleFactor = rawAccumulated > 20 ? 20 / rawAccumulated : 1
 
             return (
               <section key={c.sec.id} className="institutional-card p-5 sm:p-6 space-y-5">
@@ -484,91 +529,99 @@ export function StudentPage({
                       </div>
                       <div
                         className={`text-2xl sm:text-[1.75rem] font-extrabold leading-tight tabular-nums ${
-                          c.gradeCalc.average !== null && c.gradeCalc.average < PASSING_MIN
+                          c.isPublished && c.gradeCalc.average !== null && c.gradeCalc.average < PASSING_MIN
                             ? 'text-rose-600'
                             : 'text-unaj-900'
                         }`}
                       >
-                        {c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—'}
+                        {c.isPublished && c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—'}
                       </div>
                     </div>
-                    <StatusBadge status={c.gradeCalc.status} />
+                    <StatusBadge status={c.isPublished ? c.gradeCalc.status : 'Pendiente'} />
                   </div>
                 </div>
 
-                {/* Accumulated Contribution Progress Bar */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-slate-500 font-medium">
-                      Aporte acumulado hacia 20 puntos (mínimo aprobatorio: {PASSING_MIN})
-                    </span>
-                    <span className="font-bold text-slate-700 tabular-nums">
-                      {accumulatedPoints.toFixed(1)} / 20.0 pts
-                    </span>
+                {!c.isPublished ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900">
+                    <strong>Pendiente de publicación:</strong> El docente aún no ha publicado oficialmente las calificaciones de esta asignatura. Cuando sean publicadas aparecerán aquí automáticamente.
                   </div>
-                  <div className="relative h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
-                    {evalItems.map((item) => {
-                      const pct = Math.min(100, Math.max(0, (item.contribution / 20) * 100))
-                      if (pct <= 0) return null
-                      return (
-                        <div
-                          key={item.ev.id}
-                          style={{ width: `${pct}%` }}
-                          title={`${item.ev.name} (${item.ev.weight}%): +${item.contribution.toFixed(1)} pts`}
-                          className={`h-full ${item.colorClass} border-r border-white/60 last:border-r-0 transition-all duration-300`}
-                        />
-                      )
-                    })}
-                    {/* Passing threshold marker at 11 / 20 = 55% */}
-                    <div
-                      className="absolute top-0 bottom-0 w-0.5 bg-slate-400/60 pointer-events-none"
-                      style={{ left: `${(PASSING_MIN / 20) * 100}%` }}
-                      title={`Mínimo aprobatorio: ${PASSING_MIN}`}
-                    />
-                  </div>
-                </div>
-
-                {/* 4-Column Evaluation Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {evalItems.map(({ ev, hasScore, numericScore, contribution }) => (
-                    <div
-                      key={ev.id}
-                      className="rounded-xl border border-slate-200/90 bg-slate-50/50 hover:bg-white hover:border-slate-300/90 transition p-4 flex flex-col justify-between min-h-[124px]"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-500">{ev.type}</span>
-                          <span className="rounded-md bg-sky-50 border border-sky-100 text-unaj-800 px-2 py-0.5 text-[11px] font-bold tabular-nums">
-                            {ev.weight}%
-                          </span>
-                        </div>
-                        <div className="text-sm font-bold text-slate-900 leading-snug mt-2">
-                          {ev.name}
-                        </div>
-                      </div>
-
-                      <div className="mt-4 flex items-end justify-between gap-2">
-                        <span className="text-[11px] text-slate-400">
-                          {formatShortDate(ev.scheduledDate)}
+                ) : (
+                  <>
+                    {/* Accumulated Contribution Progress Bar */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-500 font-medium">
+                          Aporte acumulado hacia 20 puntos (mínimo aprobatorio: {PASSING_MIN})
                         </span>
-                        <div className="text-right">
-                          <div
-                            className={`text-2xl font-extrabold leading-none tabular-nums ${
-                              numericScore !== null && numericScore < PASSING_MIN
-                                ? 'text-rose-600'
-                                : 'text-slate-900'
-                            }`}
-                          >
-                            {hasScore ? numericScore : '—'}
-                          </div>
-                          <div className="text-[11px] font-semibold text-slate-500 mt-1 tabular-nums">
-                            {hasScore ? `+${contribution.toFixed(1)} pts` : 'Pendiente'}
-                          </div>
-                        </div>
+                        <span className="font-bold text-slate-700 tabular-nums">
+                          {accumulatedPoints.toFixed(1)} / 20.0 pts
+                        </span>
+                      </div>
+                      <div className="relative h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                        {evalItems.map((item) => {
+                          const pct = Math.min(100, Math.max(0, ((item.contribution * scaleFactor) / 20) * 100))
+                          if (pct <= 0) return null
+                          return (
+                            <div
+                              key={item.ev.id}
+                              style={{ width: `${pct}%` }}
+                              title={`${item.ev.name} (${item.ev.weight}%): +${item.contribution.toFixed(1)} pts`}
+                              className={`h-full ${item.colorClass} border-r border-white/60 last:border-r-0 transition-all duration-300`}
+                            />
+                          )
+                        })}
+                        {/* Passing threshold marker at 11 / 20 = 55% */}
+                        <div
+                          className="absolute top-0 bottom-0 w-0.5 bg-slate-400/60 pointer-events-none"
+                          style={{ left: `${(PASSING_MIN / 20) * 100}%` }}
+                          title={`Mínimo aprobatorio: ${PASSING_MIN}`}
+                        />
                       </div>
                     </div>
-                  ))}
-                </div>
+
+                    {/* 4-Column Evaluation Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {evalItems.map(({ ev, hasScore, numericScore, contribution }) => (
+                        <div
+                          key={ev.id}
+                          className="rounded-xl border border-slate-200/90 bg-slate-50/50 hover:bg-white hover:border-slate-300/90 transition p-4 flex flex-col justify-between min-h-[124px]"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-slate-500">{ev.type}</span>
+                              <span className="rounded-md bg-sky-50 border border-sky-100 text-unaj-800 px-2 py-0.5 text-[11px] font-bold tabular-nums">
+                                {ev.weight}%
+                              </span>
+                            </div>
+                            <div className="text-sm font-bold text-slate-900 leading-snug mt-2">
+                              {ev.name}
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex items-end justify-between gap-2">
+                            <span className="text-[11px] text-slate-400">
+                              {formatShortDate(ev.scheduledDate)}
+                            </span>
+                            <div className="text-right">
+                              <div
+                                className={`text-2xl font-extrabold leading-none tabular-nums ${
+                                  numericScore !== null && numericScore < PASSING_MIN
+                                    ? 'text-rose-600'
+                                    : 'text-slate-900'
+                                }`}
+                              >
+                                {hasScore ? numericScore : '—'}
+                              </div>
+                              <div className="text-[11px] font-semibold text-slate-500 mt-1 tabular-nums">
+                                {hasScore ? `+${contribution.toFixed(1)} pts` : 'Pendiente'}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
               </section>
             )
           })}

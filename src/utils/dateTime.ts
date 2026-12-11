@@ -27,6 +27,8 @@ export function currentPeriodCode<T extends { code: string; startDate: string; e
   fallback: string,
   date: Date = new Date(),
 ): string {
+  const explicit = periods.find((item) => item.status === 'Activo')
+  if (explicit) return explicit.code
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: APP_TIME_ZONE,
     year: 'numeric',
@@ -36,5 +38,5 @@ export function currentPeriodCode<T extends { code: string; startDate: string; e
   const part = (type: string) => parts.find((item) => item.type === type)?.value || ''
   const today = `${part('year')}-${part('month')}-${part('day')}`
   const period = periods.find((item) => item.startDate <= today && today <= item.endDate)
-  return period?.code || periods.find((item) => item.status === 'Activo')?.code || fallback
+  return period?.code || fallback
 }

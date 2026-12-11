@@ -48,18 +48,37 @@ export function ActsPage() {
   }, [db.acts, teacherSections])
 
   const getActContext = (act: ActRecord) => {
-    const sec = db.sections.find((s) => s.id === act.sectionId)!
-    const sub = db.subjects.find((s) => s.id === sec?.subjectId)!
-    const evals = db.evaluations.filter((e) => e.sectionId === sec.id)
-    const gradeState = db.gradeStates[sec.id]
-    const students = sec.enrolledStudentIds
-      .map((id) => db.students.find((st) => st.id === id))
-      .filter((st): st is NonNullable<typeof st> => Boolean(st))
-      .map((st) => ({
+    const sec = db.sections.find((s) => s.id === act.sectionId)
+    const sub = db.subjects.find((s) => s.id === sec?.subjectId)
+    const evals = sec ? db.evaluations.filter((e) => e.sectionId === sec.id) : []
+    const gradeState = sec ? db.gradeStates[sec.id] : undefined
+    const totalWeight = evals.reduce((sum, ev) => sum + Number(ev.weight || 0), 0)
+    const enrolled = sec
+      ? sec.enrolledStudentIds
+          .map((id) => db.students.find((st) => st.id === id))
+          .filter((st): st is NonNullable<typeof st> => Boolean(st))
+      : []
+    let missingGrades = 0
+    const students = enrolled.map((st) => {
+      evals.forEach((ev) => {
+        const raw = gradeState?.scores[st.id]?.[ev.id]
+        if (raw === '' || raw === undefined || raw === null || !Number.isFinite(Number(raw))) {
+          missingGrades++
+        }
+      })
+      return {
         student: st,
         ...calculateStudentAverage(st.id, evals, gradeState),
-      }))
-    return { sec, sub, students }
+      }
+    })
+    return {
+      sec: sec!,
+      sub: sub || { id: '', code: '—', name: 'Asignatura no disponible', school: '', faculty: '', semester: '', credits: 0, weeklyHours: 0, theoryHours: 0, practiceHours: 0, status: 'Inactivo' as const },
+      evals,
+      totalWeight,
+      missingGrades,
+      students,
+    }
   }
 
   const handleDownloadAct = (act: ActRecord) => {
@@ -242,12 +261,17 @@ export function ActsPage() {
                         {act.status !== 'Cerrada' && (
                           <button
                             type="button"
-                            title="Firmar y cerrar acta"
+                            disabled={act.status !== 'Lista para cierre'}
+                            title={
+                              act.status === 'Lista para cierre'
+                                ? 'Firmar y cerrar acta'
+                                : 'Primero revisa y confirma el acta para habilitar su cierre'
+                            }
                             onClick={() => {
                               setSignatureConfirm(false)
                               setCloseTarget(act)
                             }}
-                            className="rounded-lg bg-unaj-800 hover:bg-unaj-900 px-2.5 py-1.5 text-xs font-bold text-white inline-flex items-center gap-1"
+                            className="rounded-lg bg-unaj-800 hover:bg-unaj-900 disabled:opacity-45 px-2.5 py-1.5 text-xs font-bold text-white inline-flex items-center gap-1"
                           >
                             <ShieldCheck size={14} /> Cerrar acta
                           </button>
@@ -299,11 +323,12 @@ export function ActsPage() {
                   {act.status !== 'Cerrada' && (
                     <button
                       type="button"
+                      disabled={act.status !== 'Lista para cierre'}
                       onClick={() => {
                         setSignatureConfirm(false)
                         setCloseTarget(act)
                       }}
-                      className="flex-1 rounded-lg bg-unaj-800 text-white py-1.5 text-xs font-bold"
+                      className="flex-1 rounded-lg bg-unaj-800 disabled:opacity-45 text-white py-1.5 text-xs font-bold"
                     >
                       Cerrar
                     </button>
@@ -426,59 +451,91 @@ export function ActsPage() {
         title={closeTarget ? `Cerrar acta · ${getActContext(closeTarget).sub.name}` : 'Cerrar acta'}
         kicker="FIRMA Y VALIDACIÓN DEFINITIVA"
       >
-        {closeTarget && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3 text-sm text-amber-950">
-              <AlertTriangle size={20} className="shrink-0 text-amber-600 mt-0.5" />
-              <p className="font-medium leading-relaxed">
-                Al cerrar el acta, las calificaciones quedarán registradas y cualquier modificación posterior requerirá autorización. ¿Desea continuar?
-              </p>
-            </div>
+        {closeTarget && (() => {
+          const ctx = getActContext(closeTarget)
+          const blockers: string[] = []
+          if (closeTarget.status !== 'Lista para cierre') {
+            blockers.push('El acta debe estar en estado "Lista para cierre".')
+          }
+          if (ctx.evals.length === 0) {
+            blockers.push('No existen evaluaciones registradas para esta sección.')
+          } else if (ctx.totalWeight !== 100) {
+            blockers.push(`La suma de ponderaciones es ${ctx.totalWeight}% (debe ser 100%).`)
+          }
+          if (ctx.missingGrades > 0) {
+            blockers.push(`Faltan ${ctx.missingGrades} calificaciones por registrar antes del cierre oficial.`)
+          }
+          const canClose = blockers.length === 0
 
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs space-y-1">
-              <div>
-                <span className="text-slate-500">Docente firmante:</span>{' '}
-                <strong className="text-slate-900">{currentTeacher.fullName}</strong>
+          return (
+            <div className="space-y-4">
+              {blockers.length > 0 ? (
+                <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 space-y-1.5 text-xs text-rose-900">
+                  <div className="font-bold flex items-center gap-2 text-sm text-rose-800">
+                    <AlertTriangle size={18} className="shrink-0 text-rose-600" />
+                    Requisitos pendientes para cerrar el acta
+                  </div>
+                  <ul className="list-disc pl-5 space-y-1">
+                    {blockers.map((msg) => (
+                      <li key={msg}>{msg}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3 text-sm text-amber-950">
+                  <AlertTriangle size={20} className="shrink-0 text-amber-600 mt-0.5" />
+                  <p className="font-medium leading-relaxed">
+                    Al cerrar el acta, las calificaciones quedarán registradas y cualquier modificación posterior requerirá autorización. ¿Desea continuar?
+                  </p>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs space-y-1">
+                <div>
+                  <span className="text-slate-500">Docente firmante:</span>{' '}
+                  <strong className="text-slate-900">{currentTeacher.fullName}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Asignatura:</span>{' '}
+                  <strong className="text-slate-900">
+                    {ctx.sub.name} (Sec. {ctx.sec.section})
+                  </strong>
+                </div>
               </div>
-              <div>
-                <span className="text-slate-500">Asignatura:</span>{' '}
-                <strong className="text-slate-900">
-                  {getActContext(closeTarget).sub.name} (Sec. {getActContext(closeTarget).sec.section})
-                </strong>
+
+              <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!canClose}
+                  checked={signatureConfirm}
+                  onChange={(e) => setSignatureConfirm(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-unaj-800"
+                />
+                <span>
+                  Declaro haber verificado las calificaciones finales y autorizo la firma digital simulada y cierre oficial del acta.
+                </span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCloseTarget(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={!canClose || !signatureConfirm}
+                  onClick={handleCloseActSubmit}
+                  className="rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <FileCheck2 size={15} /> Firmar y cerrar acta
+                </button>
               </div>
             </div>
-
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={signatureConfirm}
-                onChange={(e) => setSignatureConfirm(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-unaj-800"
-              />
-              <span>
-                Declaro haber verificado las calificaciones finales y autorizo la firma digital simulada y cierre oficial del acta.
-              </span>
-            </label>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setCloseTarget(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={!signatureConfirm}
-                onClick={handleCloseActSubmit}
-                className="rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <FileCheck2 size={15} /> Firmar y cerrar acta
-              </button>
-            </div>
-          </div>
-        )}
+          )
+        })()}
       </Modal>
 
       {/* Request Correction Modal */}

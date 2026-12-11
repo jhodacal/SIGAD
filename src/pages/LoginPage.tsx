@@ -31,7 +31,7 @@ const ROLE_META: Record<
 }
 
 export function LoginPage() {
-  const { db, login, notify } = useAcademic()
+  const { db, login, notify, requestPasswordRecovery } = useAcademic()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
@@ -41,6 +41,8 @@ export function LoginPage() {
   const [demoOpen, setDemoOpen] = useState(false)
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   const [recoveryEmail, setRecoveryEmail] = useState('')
+  const [recoverySubmitting, setRecoverySubmitting] = useState(false)
+  const [recoveryError, setRecoveryError] = useState('')
 
   const activePeriod = db.periods.find((p) => p.status === 'Activo')?.name || db.activePeriodCode || '2026-I'
 
@@ -361,23 +363,41 @@ export function LoginPage() {
       {/* Password Recovery Modal */}
       <Modal
         open={recoveryOpen}
-        onClose={() => setRecoveryOpen(false)}
+        onClose={() => {
+          setRecoveryOpen(false)
+          setRecoveryError('')
+        }}
         title="Recuperar contraseña institucional"
         kicker="SEGURIDAD DE ACCESO"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault()
-            setRecoveryOpen(false)
-            setRecoveryEmail('')
-            notify('Se enviaron las instrucciones de recuperación a tu correo institucional.', 'info')
+            setRecoveryError('')
+            setRecoverySubmitting(true)
+            const res = await requestPasswordRecovery(recoveryEmail.trim())
+            setRecoverySubmitting(false)
+            if (res.ok) {
+              setRecoveryOpen(false)
+              setRecoveryEmail('')
+              notify(
+                res.message || 'Solicitud registrada ante la Mesa de Ayuda TI de la UNAJ.',
+                'info'
+              )
+            } else {
+              setRecoveryError(res.error || 'No se pudo procesar tu solicitud.')
+            }
           }}
           className="space-y-4"
         >
           <p className="text-sm text-slate-600 leading-relaxed">
-            Ingresa tu correo institucional <strong>@unaj.edu.pe</strong> para recibir un enlace temporal de
-            restablecimiento o comunícate con la Dirección de Tecnologías de Información.
+            Ingresa tu correo institucional <strong>@unaj.edu.pe</strong> o <strong>@est.unaj.edu.pe</strong> para registrar una solicitud de restablecimiento ante la Dirección de Tecnologías de Información.
           </p>
+          {recoveryError && (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+              {recoveryError}
+            </div>
+          )}
           <div>
             <label htmlFor="rec-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
               Correo institucional
@@ -398,16 +418,20 @@ export function LoginPage() {
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setRecoveryOpen(false)}
+              onClick={() => {
+                setRecoveryOpen(false)
+                setRecoveryError('')
+              }}
               className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-unaj-900 px-4 py-2 text-sm font-semibold text-white hover:bg-unaj-950 transition"
+              disabled={recoverySubmitting}
+              className="rounded-xl bg-unaj-900 px-4 py-2 text-sm font-semibold text-white hover:bg-unaj-950 disabled:opacity-60 transition"
             >
-              Enviar solicitud
+              {recoverySubmitting ? 'Registrando...' : 'Enviar solicitud'}
             </button>
           </div>
         </form>

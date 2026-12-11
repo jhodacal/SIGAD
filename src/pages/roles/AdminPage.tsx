@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import {
   BookOpen,
   CalendarDays,
@@ -75,6 +75,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
   const [tDeg, setTDeg] = useState('Magíster en Ingeniería')
   const [tSpec, setTSpec] = useState('Ingeniería de Software')
   const [tMaxH, setTMaxH] = useState('16')
+  const [tPassword, setTPassword] = useState('')
 
   // Student form
   const [stModal, setStModal] = useState(false)
@@ -83,6 +84,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
   const [stEmail, setStEmail] = useState('')
   const [stSchool, setStSchool] = useState('Ingeniería de Sistemas')
   const [stSem, setStSem] = useState('III')
+  const [stPassword, setStPassword] = useState('')
 
   // Section + Enrollment
   const [secModal, setSecModal] = useState(false)
@@ -149,7 +151,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -177,6 +179,21 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               </tbody>
             </table>
           </div>
+          <div className="md:hidden space-y-2.5">
+            {(db.auditLogs || []).slice(0, 20).map((log) => (
+              <div key={log.id} className="rounded-xl border border-slate-200 p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 truncate">{log.actorName}</span>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 shrink-0">{log.action}</span>
+                </div>
+                <div className="text-slate-600 leading-snug">{log.detail}</div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span className="uppercase font-bold text-unaj-700">{log.actorRole}</span>
+                  <span className="font-mono">{log.createdAt}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
       </div>
     )
@@ -200,51 +217,89 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           }
         />
 
-        <div className="institutional-card p-5 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-3">Código</th>
-                <th className="py-3 px-3">Denominación</th>
-                <th className="py-3 px-3">Inicio</th>
-                <th className="py-3 px-3">Fin</th>
-                <th className="py-3 px-3">Estado</th>
-                <th className="py-3 px-3 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {db.periods.map((p) => (
-                <tr key={p.id}>
-                  <td className="py-3 px-3 font-bold text-unaj-800">{p.code}</td>
-                  <td className="py-3 px-3 font-semibold text-slate-900">{p.name}</td>
-                  <td className="py-3 px-3 text-xs">{p.startDate}</td>
-                  <td className="py-3 px-3 text-xs">{p.endDate}</td>
-                  <td className="py-3 px-3"><StatusBadge status={p.status} /></td>
-                  <td className="py-3 px-3 text-right space-x-2">
-                    {p.status !== 'Activo' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => activatePeriod(p.id)}
-                          className="rounded-lg bg-emerald-50 text-emerald-700 px-2.5 py-1 text-xs font-bold hover:bg-emerald-100"
-                        >
-                          Activar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deletePeriod(p.id)}
-                          title="Baja lógica"
-                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </>
-                    )}
-                  </td>
+        <div className="institutional-card p-4 sm:p-5">
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-3">Código</th>
+                  <th className="py-3 px-3">Denominación</th>
+                  <th className="py-3 px-3">Inicio</th>
+                  <th className="py-3 px-3">Fin</th>
+                  <th className="py-3 px-3">Estado</th>
+                  <th className="py-3 px-3 text-right">Acciones</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {db.periods.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-3 px-3 font-bold text-unaj-800">{p.code}</td>
+                    <td className="py-3 px-3 font-semibold text-slate-900">{p.name}</td>
+                    <td className="py-3 px-3 text-xs">{p.startDate}</td>
+                    <td className="py-3 px-3 text-xs">{p.endDate}</td>
+                    <td className="py-3 px-3"><StatusBadge status={p.status} /></td>
+                    <td className="py-3 px-3 text-right space-x-2">
+                      {p.status !== 'Activo' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => activatePeriod(p.id)}
+                            className="rounded-lg bg-emerald-50 text-emerald-700 px-2.5 py-1 text-xs font-bold hover:bg-emerald-100"
+                          >
+                            Activar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deletePeriod(p.id)}
+                            title="Baja lógica"
+                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="md:hidden space-y-3">
+            {db.periods.map((p) => (
+              <div key={p.id} className="rounded-xl border border-slate-200 p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-unaj-800">{p.code}</div>
+                    <div className="font-bold text-sm text-slate-900">{p.name}</div>
+                  </div>
+                  <StatusBadge status={p.status} />
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 bg-slate-50 rounded-lg p-2.5">
+                  <div><span className="block text-[10px] font-bold uppercase text-slate-400">Inicio</span>{p.startDate}</div>
+                  <div><span className="block text-[10px] font-bold uppercase text-slate-400">Fin</span>{p.endDate}</div>
+                </div>
+                {p.status !== 'Activo' && (
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => activatePeriod(p.id)}
+                      className="flex-1 rounded-lg bg-emerald-50 text-emerald-700 py-1.5 text-xs font-bold hover:bg-emerald-100"
+                    >
+                      Activar periodo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deletePeriod(p.id)}
+                      aria-label={`Dar de baja periodo ${p.code}`}
+                      className="rounded-lg border border-rose-200 px-3 py-1.5 text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1 text-xs font-bold"
+                    >
+                      <Trash2 size={13} /> Baja
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
 
         <Modal open={periodModal} onClose={() => setPeriodModal(false)} title="Registrar periodo académico">
@@ -325,6 +380,8 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               <button type="button" onClick={() => setSubModal(true)} className="mt-4 rounded-xl bg-unaj-800 px-4 py-2 text-xs font-bold text-white hover:bg-unaj-900">Registrar asignatura</button>
             </div>
           ) : (
+          <>
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
@@ -360,6 +417,34 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               ))}
             </tbody>
           </table>
+          </div>
+          <div className="md:hidden space-y-3">
+            {db.subjects.map((sub) => (
+              <div key={sub.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-unaj-800">{sub.code} · Sem. {sub.semester}</div>
+                    <div className="font-bold text-sm text-slate-900">{sub.name}</div>
+                    <div className="text-xs text-slate-500">{sub.school}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deleteSubject(sub.id)}
+                    aria-label={`Dar de baja ${sub.name}`}
+                    className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 shrink-0"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                <div className="flex items-center gap-3 text-xs font-semibold text-slate-700">
+                  <span>{sub.credits} créditos</span>
+                  <span>·</span>
+                  <span>{sub.weeklyHours} h/semana</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          </>
           )}
         </div>
 
@@ -441,48 +526,81 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           }
         />
 
-        <div className="institutional-card p-5 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-3">Código</th>
-                <th className="py-3 px-3">Docente</th>
-                <th className="py-3 px-3">Escuela</th>
-                <th className="py-3 px-3">Categoría</th>
-                <th className="py-3 px-3">Carga / Tope máx.</th>
-                <th className="py-3 px-3">Estado</th>
-                <th className="py-3 px-3 text-right">Baja</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {db.teachers.map((t) => {
-                const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
-                return (
-                  <tr key={t.id}>
-                    <td className="py-3 px-3 font-mono text-xs font-bold text-unaj-800">{t.code}</td>
-                    <td className="py-3 px-3">
-                      <div className="font-bold text-slate-900">{t.fullName}</div>
-                      <div className="text-xs text-slate-500">{t.email}</div>
-                    </td>
-                    <td className="py-3 px-3 text-xs">{t.school}</td>
-                    <td className="py-3 px-3 text-xs">{t.category} · {t.laborCondition}</td>
-                    <td className="py-3 px-3 text-xs font-bold">{hrs} / {t.maxWeeklyHours} h</td>
-                    <td className="py-3 px-3"><StatusBadge status={t.accountStatus} /></td>
-                    <td className="py-3 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => deleteTeacher(t.id)}
-                        title="Dar de baja lógica"
-                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div className="institutional-card p-4 sm:p-5">
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-3">Código</th>
+                  <th className="py-3 px-3">Docente</th>
+                  <th className="py-3 px-3">Escuela</th>
+                  <th className="py-3 px-3">Categoría</th>
+                  <th className="py-3 px-3">Carga / Tope máx.</th>
+                  <th className="py-3 px-3">Estado</th>
+                  <th className="py-3 px-3 text-right">Baja</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {db.teachers.map((t) => {
+                  const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
+                  return (
+                    <tr key={t.id}>
+                      <td className="py-3 px-3 font-mono text-xs font-bold text-unaj-800">{t.code}</td>
+                      <td className="py-3 px-3">
+                        <div className="font-bold text-slate-900">{t.fullName}</div>
+                        <div className="text-xs text-slate-500">{t.email}</div>
+                      </td>
+                      <td className="py-3 px-3 text-xs">{t.school}</td>
+                      <td className="py-3 px-3 text-xs">{t.category} · {t.laborCondition}</td>
+                      <td className="py-3 px-3 text-xs font-bold">{hrs} / {t.maxWeeklyHours} h</td>
+                      <td className="py-3 px-3"><StatusBadge status={t.accountStatus} /></td>
+                      <td className="py-3 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => deleteTeacher(t.id)}
+                          title="Dar de baja lógica"
+                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="md:hidden space-y-3">
+            {db.teachers.map((t) => {
+              const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
+              return (
+                <div key={t.id} className="rounded-xl border border-slate-200 p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono text-xs font-bold text-unaj-800">{t.code}</div>
+                      <div className="font-bold text-sm text-slate-900">{t.fullName}</div>
+                      <div className="text-xs text-slate-500 break-all">{t.email}</div>
+                    </div>
+                    <StatusBadge status={t.accountStatus} />
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    {t.school} · {t.category} ({t.laborCondition})
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs font-bold text-unaj-900">Carga: {hrs} / {t.maxWeeklyHours} h</span>
+                    <button
+                      type="button"
+                      onClick={() => deleteTeacher(t.id)}
+                      aria-label={`Dar de baja a ${t.fullName}`}
+                      className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1"
+                    >
+                      <Trash2 size={13} /> Baja
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
 
         <Modal open={tModal} onClose={() => setTModal(false)} title="Registrar docente">
@@ -499,12 +617,14 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                 academicDegree: tDeg,
                 specialty: tSpec,
                 maxWeeklyHours: Number(tMaxH),
+                password: tPassword.trim() || undefined,
               })
               if (ok) {
                 setTModal(false)
                 setTCode('')
                 setTName('')
                 setTEmail('')
+                setTPassword('')
               }
             }}
             className="space-y-3"
@@ -561,6 +681,17 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                 <input value={tSpec} onChange={(e) => setTSpec(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
               </label>
             </div>
+            <label className="block text-xs font-bold text-slate-700">
+              Contraseña inicial (opcional)
+              <input
+                type="password"
+                minLength={8}
+                value={tPassword}
+                onChange={(e) => setTPassword(e.target.value)}
+                placeholder="Dejar vacío para contraseña temporal por defecto"
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </label>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setTModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
               <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold">Guardar docente</button>
@@ -589,43 +720,70 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           }
         />
 
-        <div className="institutional-card p-5 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-3">Código</th>
-                <th className="py-3 px-3">Apellidos y nombres</th>
-                <th className="py-3 px-3">Escuela</th>
-                <th className="py-3 px-3">Semestre</th>
-                <th className="py-3 px-3">Estado</th>
-                <th className="py-3 px-3 text-right">Baja</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {db.students.map((st) => (
-                <tr key={st.id}>
-                  <td className="py-3 px-3 font-mono text-xs font-bold text-unaj-800">{st.code}</td>
-                  <td className="py-3 px-3">
-                    <div className="font-bold text-slate-900">{st.fullName}</div>
-                    <div className="text-xs text-slate-500">{st.email}</div>
-                  </td>
-                  <td className="py-3 px-3 text-xs">{st.school}</td>
-                  <td className="py-3 px-3 text-xs font-semibold">{st.semester}</td>
-                  <td className="py-3 px-3"><StatusBadge status={st.status} /></td>
-                  <td className="py-3 px-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => deleteStudent(st.id)}
-                      title="Dar de baja lógica"
-                      className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </td>
+        <div className="institutional-card p-4 sm:p-5">
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-3">Código</th>
+                  <th className="py-3 px-3">Apellidos y nombres</th>
+                  <th className="py-3 px-3">Escuela</th>
+                  <th className="py-3 px-3">Semestre</th>
+                  <th className="py-3 px-3">Estado</th>
+                  <th className="py-3 px-3 text-right">Baja</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {db.students.map((st) => (
+                  <tr key={st.id}>
+                    <td className="py-3 px-3 font-mono text-xs font-bold text-unaj-800">{st.code}</td>
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900">{st.fullName}</div>
+                      <div className="text-xs text-slate-500">{st.email}</div>
+                    </td>
+                    <td className="py-3 px-3 text-xs">{st.school}</td>
+                    <td className="py-3 px-3 text-xs font-semibold">{st.semester}</td>
+                    <td className="py-3 px-3"><StatusBadge status={st.status} /></td>
+                    <td className="py-3 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => deleteStudent(st.id)}
+                        title="Dar de baja lógica"
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="md:hidden space-y-3">
+            {db.students.map((st) => (
+              <div key={st.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs font-bold text-unaj-800">{st.code} · Sem. {st.semester}</div>
+                    <div className="font-bold text-sm text-slate-900">{st.fullName}</div>
+                    <div className="text-xs text-slate-500 break-all">{st.email}</div>
+                  </div>
+                  <StatusBadge status={st.status} />
+                </div>
+                <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
+                  <span>{st.school}</span>
+                  <button
+                    type="button"
+                    onClick={() => deleteStudent(st.id)}
+                    aria-label={`Dar de baja a ${st.fullName}`}
+                    className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1"
+                  >
+                    <Trash2 size={13} /> Baja
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
 
         <Modal open={stModal} onClose={() => setStModal(false)} title="Registrar estudiante">
@@ -638,12 +796,14 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                 email: stEmail,
                 school: stSchool,
                 semester: stSem,
+                password: stPassword.trim() || undefined,
               })
               if (ok) {
                 setStModal(false)
                 setStCode('')
                 setStName('')
                 setStEmail('')
+                setStPassword('')
               }
             }}
             className="space-y-3"
@@ -671,6 +831,17 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               <select value={stSchool} onChange={(e) => setStSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
                 {careerOptions.map((career) => <option key={career}>{career}</option>)}
               </select>
+            </label>
+            <label className="block text-xs font-bold text-slate-700">
+              Contraseña inicial (opcional)
+              <input
+                type="password"
+                minLength={8}
+                value={stPassword}
+                onChange={(e) => setStPassword(e.target.value)}
+                placeholder="Dejar vacío para contraseña temporal por defecto"
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setStModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
