@@ -438,5 +438,74 @@ def test_p3_student_boleta_pdf_and_lima_time_utils(client):
     assert boleta.data.startswith(b'%PDF-')
 
 
+def test_residual_r1_to_r7_sync_syllabus_download_uploads_and_admin_patches(client):
+    import io
+    from backend.models import Syllabus
+
+    c, app = client
+
+    # R-1: /api/sync/version works without NameError for authenticated users
+    login_as(c, 'EST-23014', 'Estudiante2026!')
+    sync = c.get('/api/sync/version')
+    assert sync.status_code == 200
+    assert 'version' in sync.get_json()
+
+    # R-5: Fake binary disguised as .pdf is rejected by magic-byte check; valid PDF succeeds
+    login_as(c, 'DOC-00125', 'Docente2026!')
+    bad_up = c.post(
+        '/api/syllabi/sec-est/upload',
+        data={'file': (io.BytesIO(b'MZ\x90\x00not-a-pdf'), 'fake.pdf')},
+        content_type='multipart/form-data',
+    )
+    assert bad_up.status_code == 400
+
+    ok_up = c.post(
+        '/api/syllabi/sec-est/upload',
+        data={'file': (io.BytesIO(b'%PDF-1.4 valid syllabus content'), 'silabo_est.pdf')},
+        content_type='multipart/form-data',
+    )
+    assert ok_up.status_code == 200
+
+    try:
+        # R-3: Owner doc-1 can download own syllabus; doc-2 and student (Observado) get 403
+        dl_owner = c.get('/api/syllabi/sec-est/download')
+        assert dl_owner.status_code == 200
+        dl_owner.close()
+
+        login_as(c, 'DOC-00148', 'Docente2026!')
+        assert c.get('/api/syllabi/sec-est/download').status_code == 403
+
+        login_as(c, 'EST-23014', 'Estudiante2026!')
+        assert c.get('/api/syllabi/sec-est/download').status_code == 403
+
+        # Director can download any syllabus for review
+        login_as(c, 'DIR-00041', 'Director2026!')
+        dl_dir = c.get('/api/syllabi/sec-est/download')
+        assert dl_dir.status_code == 200
+        dl_dir.close()
+    finally:
+        with app.app_context():
+            syl = Syllabus.query.filter_by(section_id='sec-est').first()
+            if syl and syl.uploaded_file_path:
+                fp = os.path.join(app.instance_path, 'uploads', os.path.basename(syl.uploaded_file_path))
+                if os.path.exists(fp):
+                    os.remove(fp)
+
+    # R-4 & R-7: Admin PATCH teachers/students syncs User.email, validates enums/hours, and PATCH subjects checks caps
+    login_as(c, 'ADM-00012', 'Admin2026!')
+    assert c.patch('/api/teachers/doc-2', json={'category': 'Invalida'}).status_code == 400
+    assert c.patch('/api/teachers/doc-2', json={'laborCondition': 'Informal'}).status_code == 400
+    assert c.patch('/api/teachers/doc-1', json={'maxWeeklyHours': 4}).status_code == 400
+    assert c.patch('/api/subjects/sub-prog1', json={'weeklyHours': 12}).status_code == 400
+
+    assert c.patch('/api/teachers/doc-2', json={'email': 'elena.actualizada@unaj.edu.pe'}).status_code == 200
+    assert login_as(c, 'elena.actualizada@unaj.edu.pe', 'Docente2026!').status_code == 200
+
+    login_as(c, 'ADM-00012', 'Admin2026!')
+    assert c.patch('/api/students/est-1', json={'email': 'ana.actualizada@est.unaj.edu.pe'}).status_code == 200
+    assert login_as(c, 'ana.actualizada@est.unaj.edu.pe', 'Estudiante2026!').status_code == 200
+
+
+
 
 

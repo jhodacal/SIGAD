@@ -13,6 +13,7 @@ from .models import (
     Act,
     AttendanceDetail,
     AttendanceSession,
+    AuditLog,
     Career,
     ClassSession,
     CourseSection,
@@ -1085,9 +1086,9 @@ def update_session(session_id: str):
     if not ses or not ses.is_active:
         return jsonify({'error': 'Sesión de clase no encontrada.'}), 404
     sec = db.session.get(CourseSection, ses.section_id)
-    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
-    if not sec or not teacher or sec.teacher_id != teacher.id:
-        return jsonify({'error': 'No tienes permisos para editar esta sesión.'}), 403
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
 
     data = request.get_json(silent=True) or {}
     if 'date' in data:
@@ -1129,9 +1130,9 @@ def delete_session(session_id: str):
     if not ses or not ses.is_active:
         return jsonify({'error': 'Sesión de clase no encontrada.'}), 404
     sec = db.session.get(CourseSection, ses.section_id)
-    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
-    if not sec or not teacher or sec.teacher_id != teacher.id:
-        return jsonify({'error': 'No tienes permisos para eliminar esta sesión.'}), 403
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
 
     ses.is_active = False
     log_audit('SOFT_DELETE', 'ClassSession', ses.id, f'Baja lógica de sesión #{ses.session_number}: {ses.topic}', actor=user)
@@ -1147,7 +1148,17 @@ ALLOWED_SYLLABUS_MIMES = {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/octet-stream',
 }
+SYLLABUS_MAGIC_BYTES = {
+    '.pdf': (b'%PDF-',),
+    '.docx': (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08'),
+    '.doc': (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1',),
+}
 MAX_SYLLABUS_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def _has_valid_syllabus_magic(ext: str, file_bytes: bytes) -> bool:
+    prefixes = SYLLABUS_MAGIC_BYTES.get(ext, ())
+    return any(file_bytes.startswith(prefix) for prefix in prefixes)
 
 
 @api_bp.post('/syllabi/<section_id>/upload')
@@ -1155,9 +1166,9 @@ MAX_SYLLABUS_BYTES = 10 * 1024 * 1024  # 10 MB
 def upload_syllabus_file(section_id: str):
     user = get_current_user()
     sec = db.session.get(CourseSection, section_id)
-    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
-    if not sec or not sec.is_active or not teacher or sec.teacher_id != teacher.id:
-        return jsonify({'error': 'Sección no encontrada o sin permisos.'}), 403
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
 
     uploaded = request.files.get('file')
     if not uploaded or not uploaded.filename:
@@ -1170,11 +1181,13 @@ def upload_syllabus_file(section_id: str):
     if uploaded.mimetype and uploaded.mimetype not in ALLOWED_SYLLABUS_MIMES:
         return jsonify({'error': f'Tipo MIME no permitido ({uploaded.mimetype}).'}), 400
 
-    file_bytes = uploaded.read()
+    file_bytes = uploaded.read(MAX_SYLLABUS_BYTES + 1)
     if len(file_bytes) == 0:
         return jsonify({'error': 'El archivo está vacío.'}), 400
     if len(file_bytes) > MAX_SYLLABUS_BYTES:
         return jsonify({'error': 'El archivo supera el tamaño máximo permitido (10 MB).'}), 400
+    if not _has_valid_syllabus_magic(ext, file_bytes):
+        return jsonify({'error': 'El contenido del archivo no corresponde a un documento PDF, DOC o DOCX válido.'}), 400
 
     uploads_dir = os.path.join(current_app.instance_path, 'uploads')
     os.makedirs(uploads_dir, exist_ok=True)
@@ -1190,8 +1203,8 @@ def upload_syllabus_file(section_id: str):
             section_id=sec.id,
             period_code=sec.period.code if sec.period else get_active_period_code(),
             status='Borrador',
-            updated_at=datetime.now().strftime('%Y-%m-%d'),
-            last_modified_label=datetime.now().strftime('%d %b, %I:%M %p'),
+            updated_at=lima_today_iso(),
+            last_modified_label=format_lima_short_datetime_es(),
             sections_json=json.dumps({}, ensure_ascii=False),
         )
         db.session.add(syl)
@@ -1206,8 +1219,8 @@ def upload_syllabus_file(section_id: str):
 
     syl.uploaded_file_name = orig_name
     syl.uploaded_file_path = stored_name
-    syl.updated_at = datetime.now().strftime('%Y-%m-%d')
-    syl.last_modified_label = datetime.now().strftime('%d %b, %I:%M %p')
+    syl.updated_at = lima_today_iso()
+    syl.last_modified_label = format_lima_short_datetime_es()
     log_audit('UPLOAD', 'Syllabus', syl.id, f'Archivo de sílabo subido: {orig_name} ({len(file_bytes)} bytes)', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user)), 200
@@ -1216,9 +1229,31 @@ def upload_syllabus_file(section_id: str):
 @api_bp.get('/syllabi/<syllabus_id>/download')
 @login_required
 def download_syllabus_file(syllabus_id: str):
+    user = get_current_user()
     syl = db.session.get(Syllabus, syllabus_id) or Syllabus.query.filter_by(section_id=syllabus_id).first()
     if not syl or not syl.uploaded_file_path:
         return jsonify({'error': 'Este sílabo no tiene un archivo adjunto almacenado.'}), 404
+
+    sec = db.session.get(CourseSection, syl.section_id)
+    if user.role == 'docente':
+        owner_err = _require_section_owner(user, sec)
+        if owner_err:
+            return owner_err
+    elif user.role == 'estudiante':
+        student = Student.query.filter(
+            Student.is_active.is_(True),
+            db.or_(Student.user_id == user.id, db.func.lower(Student.email) == user.email.lower()),
+        ).first()
+        enrolled = (
+            Enrollment.query.filter_by(section_id=syl.section_id, student_id=student.id, is_active=True).first()
+            if student
+            else None
+        )
+        if not enrolled or syl.status != 'Aprobado':
+            return jsonify({'error': 'No tienes permisos para descargar este sílabo.'}), 403
+    elif user.role not in ('admin', 'director'):
+        return jsonify({'error': 'No tienes permisos para descargar este sílabo.'}), 403
+
     uploads_dir = os.path.join(current_app.instance_path, 'uploads')
     safe_stored = os.path.basename(syl.uploaded_file_path)
     if not os.path.isfile(os.path.join(uploads_dir, safe_stored)):
@@ -1353,9 +1388,9 @@ def update_evaluation(eval_id: str):
     if not ev or not ev.is_active:
         return jsonify({'error': 'Evaluación no encontrada.'}), 404
     sec = db.session.get(CourseSection, ev.section_id)
-    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
-    if not sec or not teacher or sec.teacher_id != teacher.id:
-        return jsonify({'error': 'No tienes permisos para editar esta evaluación.'}), 403
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     act = Act.query.filter_by(section_id=sec.id).first()
     if act and act.status == 'Cerrada':
         return jsonify({'error': 'El acta del curso está cerrada; no se pueden modificar evaluaciones.'}), 400
@@ -1396,9 +1431,9 @@ def delete_evaluation(eval_id: str):
     if not ev or not ev.is_active:
         return jsonify({'error': 'Evaluación no encontrada.'}), 404
     sec = db.session.get(CourseSection, ev.section_id)
-    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
-    if not sec or not teacher or sec.teacher_id != teacher.id:
-        return jsonify({'error': 'No tienes permisos para eliminar esta evaluación.'}), 403
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     act = Act.query.filter_by(section_id=sec.id).first()
     if act and act.status == 'Cerrada':
         return jsonify({'error': 'El acta del curso está cerrada; no se pueden eliminar evaluaciones.'}), 400
@@ -1433,10 +1468,26 @@ def update_subject(subject_id: str):
             return jsonify({'error': err}), 400
         sub.credits = credits
     if 'weeklyHours' in data:
-        wh, err = _parse_int(data.get('weeklyHours'), 'horas semanales', min_val=1, max_val=20)
+        wh, err = _parse_int(data.get('weeklyHours'), 'horas semanales', min_val=1, max_val=24)
         if err:
             return jsonify({'error': err}), 400
+        if wh > sub.weekly_hours:
+            delta = wh - sub.weekly_hours
+            active_sections = CourseSection.query.filter_by(subject_id=sub.id, is_active=True, status='En curso').all()
+            for sec in active_sections:
+                teacher = db.session.get(Teacher, sec.teacher_id)
+                if teacher:
+                    assigned = _teacher_assigned_hours(teacher.id, sec.period_id)
+                    if assigned + delta > teacher.max_weekly_hours:
+                        return jsonify({
+                            'error': (
+                                f'Aumentar a {wh}h excedería el tope de {teacher.short_name} '
+                                f'({assigned + delta}h/{teacher.max_weekly_hours}h).'
+                            )
+                        }), 400
         sub.weekly_hours = wh
+        sub.theory_hours = max(1, wh // 2)
+        sub.practice_hours = max(1, wh - sub.theory_hours)
     log_audit('UPDATE', 'Subject', sub.id, f'Actualización de asignatura {sub.code} - {sub.name}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
@@ -1450,23 +1501,45 @@ def update_teacher(teacher_id: str):
     if not t or not t.is_active:
         return jsonify({'error': 'Docente no encontrado.'}), 404
     data = request.get_json(silent=True) or {}
+    linked_user = db.session.get(User, t.user_id) if t.user_id else None
+
     if 'fullName' in data:
         fn = (data.get('fullName') or '').strip()
         if not fn:
             return jsonify({'error': 'El nombre completo del docente es obligatorio.'}), 400
         t.full_name = fn
-        t.short_name = fn[:80]
+        t.short_name = ' '.join(fn.split()[:3]) or fn[:80]
+        if linked_user:
+            linked_user.full_name = fn
     if 'email' in data:
         em = (data.get('email') or '').strip().lower()
         if not em or '@' not in em:
             return jsonify({'error': 'Correo institucional inválido.'}), 400
+        conflict_teacher = Teacher.query.filter(
+            db.func.lower(Teacher.email) == em,
+            Teacher.id != t.id,
+        ).first()
+        conflict_user = User.query.filter(
+            db.func.lower(User.email) == em,
+            User.id != (t.user_id or ''),
+        ).first()
+        if conflict_teacher or conflict_user:
+            return jsonify({'error': 'Ese correo institucional ya pertenece a otra cuenta.'}), 400
         t.email = em
+        if linked_user:
+            linked_user.email = em
     if 'school' in data:
         t.school = (data.get('school') or '').strip() or t.school
     if 'category' in data:
-        t.category = (data.get('category') or '').strip() or t.category
+        cat = (data.get('category') or '').strip()
+        if cat not in VALID_TEACHER_CATEGORIES:
+            return jsonify({'error': 'Categoría docente inválida.'}), 400
+        t.category = cat
     if 'laborCondition' in data:
-        t.labor_condition = (data.get('laborCondition') or '').strip() or t.labor_condition
+        cond = (data.get('laborCondition') or '').strip()
+        if cond not in VALID_LABOR_CONDITIONS:
+            return jsonify({'error': 'Condición laboral inválida.'}), 400
+        t.labor_condition = cond
     if 'academicDegree' in data:
         t.academic_degree = (data.get('academicDegree') or '').strip() or t.academic_degree
     if 'specialty' in data:
@@ -1475,6 +1548,16 @@ def update_teacher(teacher_id: str):
         mh, err = _parse_int(data.get('maxWeeklyHours'), 'horas máximas', min_val=4, max_val=40)
         if err:
             return jsonify({'error': err}), 400
+        active_period_ids = {
+            sec.period_id
+            for sec in CourseSection.query.filter_by(teacher_id=t.id, is_active=True, status='En curso').all()
+        }
+        for pid in active_period_ids:
+            assigned = _teacher_assigned_hours(t.id, pid)
+            if mh < assigned:
+                return jsonify({
+                    'error': f'No se puede reducir el tope a {mh}h porque el docente ya tiene {assigned}h activas asignadas.'
+                }), 400
         t.max_weekly_hours = mh
     log_audit('UPDATE', 'Teacher', t.id, f'Actualización de docente {t.code} - {t.full_name}', actor=user)
     db.session.commit()
@@ -1489,16 +1572,32 @@ def update_student(student_id: str):
     if not st or not st.is_active:
         return jsonify({'error': 'Estudiante no encontrado.'}), 404
     data = request.get_json(silent=True) or {}
+    linked_user = db.session.get(User, st.user_id) if st.user_id else None
+
     if 'fullName' in data:
         fn = (data.get('fullName') or '').strip()
         if not fn:
             return jsonify({'error': 'El nombre completo es obligatorio.'}), 400
         st.full_name = fn
+        if linked_user:
+            linked_user.full_name = fn
     if 'email' in data:
         em = (data.get('email') or '').strip().lower()
         if not em or '@' not in em:
             return jsonify({'error': 'Correo institucional inválido.'}), 400
+        conflict_student = Student.query.filter(
+            db.func.lower(Student.email) == em,
+            Student.id != st.id,
+        ).first()
+        conflict_user = User.query.filter(
+            db.func.lower(User.email) == em,
+            User.id != (st.user_id or ''),
+        ).first()
+        if conflict_student or conflict_user:
+            return jsonify({'error': 'Ese correo institucional ya pertenece a otra cuenta.'}), 400
         st.email = em
+        if linked_user:
+            linked_user.email = em
     if 'school' in data:
         st.school = (data.get('school') or '').strip() or st.school
     if 'semester' in data:
