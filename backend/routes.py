@@ -54,6 +54,26 @@ def _teacher_assigned_hours(teacher_id: str, period_id: str, exclude_section_id:
     return total
 
 
+def _get_teacher_for_user(user: User) -> Teacher | None:
+    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+    if teacher:
+        return teacher
+    return Teacher.query.filter(
+        Teacher.is_active.is_(True),
+        db.func.lower(Teacher.email) == user.email.lower(),
+    ).first()
+
+
+def _require_section_owner(user: User, sec: CourseSection | None):
+    if not sec or not sec.is_active:
+        return jsonify({'error': 'Sección no encontrada.'}), 404
+    if user.role == 'docente':
+        teacher = _get_teacher_for_user(user)
+        if not teacher or sec.teacher_id != teacher.id:
+            return jsonify({'error': 'No tienes permisos para acceder o modificar esta sección académica.'}), 403
+    return None
+
+
 VALID_PERIOD_STATUSES = {'Activo', 'Cerrado', 'Planificado'}
 VALID_EVAL_TYPES = {'Práctica', 'Trabajo', 'Examen'}
 VALID_TEACHER_CATEGORIES = {'Principal', 'Asociado', 'Auxiliar', 'Contratado'}
@@ -283,11 +303,17 @@ def bootstrap():
 def update_teacher_contact():
     user = get_current_user()
     data = request.get_json(silent=True) or {}
-    teacher_id = data.get('teacherId') or 'doc-1'
     email = (data.get('email') or '').strip()
     phone = (data.get('phone') or '').strip()
 
-    teacher = db.session.get(Teacher, teacher_id)
+    if user.role == 'docente':
+        teacher = _get_teacher_for_user(user)
+    else:
+        teacher_id = (data.get('teacherId') or '').strip()
+        if not teacher_id:
+            return jsonify({'error': 'Debes indicar el identificador del docente.'}), 400
+        teacher = db.session.get(Teacher, teacher_id)
+
     if not teacher or not teacher.is_active:
         return jsonify({'error': 'Docente no encontrado.'}), 404
     if not email or '@' not in email:
@@ -910,8 +936,9 @@ def save_syllabus(section_id: str):
     submit_for_review = bool(data.get('submitForReview', False))
 
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active:
-        return jsonify({'error': 'Curso/sección no encontrado.'}), 404
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
 
     syl = Syllabus.query.filter_by(section_id=sec.id).first()
     if not syl:
@@ -994,8 +1021,9 @@ def create_session():
     evidence = (data.get('evidence') or '').strip()
     observations = (data.get('observations') or '').strip()
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active:
-        return jsonify({'error': 'Sección no encontrada.'}), 404
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     date_val, err = _parse_iso_date(date_val, 'fecha de sesión')
     if err:
         return jsonify({'error': err}), 400
@@ -1048,8 +1076,9 @@ def save_attendance():
     is_confirmed = bool(data.get('isConfirmed', True))
 
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active:
-        return jsonify({'error': 'Selecciona curso y fecha válidos.'}), 400
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     date_val, err = _parse_iso_date(date_val, 'fecha de asistencia')
     if err:
         return jsonify({'error': err}), 400
@@ -1115,8 +1144,9 @@ def create_evaluation():
     unit = (data.get('unit') or 'Unidad I').strip()
     scheduled_date = (data.get('scheduledDate') or '').strip()
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active:
-        return jsonify({'error': 'Sección no encontrada.'}), 404
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     act = Act.query.filter_by(section_id=sec.id).first()
     if act and act.status == 'Cerrada':
         return jsonify({'error': 'El acta del curso está cerrada; no se pueden programar nuevas evaluaciones.'}), 400
@@ -1157,8 +1187,9 @@ def update_evaluation_weights():
     weights = data.get('weights') or {}
 
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active:
-        return jsonify({'error': 'Sección no encontrada.'}), 404
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     if not isinstance(weights, dict):
         return jsonify({'error': 'Formato de ponderaciones inválido.'}), 400
 
@@ -1184,8 +1215,9 @@ def update_evaluation_weights():
 def save_grades(section_id: str):
     user = get_current_user()
     sec = db.session.get(CourseSection, section_id)
-    if not sec or not sec.is_active:
-        return jsonify({'error': 'Sección no encontrada.'}), 404
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     act = Act.query.filter_by(section_id=section_id).first()
     if act and act.status == 'Cerrada':
         return jsonify({'error': 'Acta cerrada: las calificaciones no pueden editarse sin autorización.'}), 400
@@ -1231,6 +1263,14 @@ def save_grades(section_id: str):
 @role_required('docente')
 def publish_grades(section_id: str):
     user = get_current_user()
+    sec = db.session.get(CourseSection, section_id)
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
+    act = Act.query.filter_by(section_id=section_id).first()
+    if act and act.status == 'Cerrada':
+        return jsonify({'error': 'El acta del curso está cerrada; no se puede volver a publicar calificaciones.'}), 400
+
     evals = Evaluation.query.filter_by(section_id=section_id, is_active=True).all()
     total_weight = sum(ev.weight for ev in evals)
     if total_weight != 100:
@@ -1246,8 +1286,7 @@ def publish_grades(section_id: str):
     for ev in evals:
         ev.status = 'Calificada'
 
-    sec = db.session.get(CourseSection, section_id)
-    log_audit('PUBLISH', 'SectionGradeMeta', section_id, f'Publicación de calificaciones de {sec.subject.name if sec else section_id}', actor=user)
+    log_audit('PUBLISH', 'SectionGradeMeta', section_id, f'Publicación de calificaciones de {sec.subject.name if sec and sec.subject else section_id}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
 
@@ -1260,6 +1299,10 @@ def confirm_act(act_id: str):
     act = db.session.get(Act, act_id)
     if not act:
         return jsonify({'error': 'Acta no encontrada.'}), 404
+    sec = db.session.get(CourseSection, act.section_id)
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     if act.status == 'Cerrada':
         return jsonify({'error': 'El acta ya se encuentra cerrada.'}), 400
     act.status = 'Lista para cierre'
@@ -1278,6 +1321,10 @@ def request_act_correction(act_id: str):
     act = db.session.get(Act, act_id)
     if not act:
         return jsonify({'error': 'Acta no encontrada.'}), 404
+    sec = db.session.get(CourseSection, act.section_id)
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     if act.status == 'Cerrada':
         return jsonify({'error': 'El acta ya está cerrada; solicite autorización administrativa.'}), 400
     act.status = 'Observada'
@@ -1294,6 +1341,10 @@ def close_act(act_id: str):
     act = db.session.get(Act, act_id)
     if not act:
         return jsonify({'error': 'Acta no encontrada.'}), 404
+    sec = db.session.get(CourseSection, act.section_id)
+    owner_err = _require_section_owner(user, sec)
+    if owner_err:
+        return owner_err
     if act.status == 'Cerrada':
         return jsonify({'error': 'El acta ya fue cerrada.'}), 400
     if act.status != 'Lista para cierre':
@@ -1370,9 +1421,12 @@ def director_review_act(act_id: str):
 def read_notification(notification_id: str):
     user = get_current_user()
     notif = db.session.get(Notification, notification_id)
-    if notif:
-        notif.read = True
-        db.session.commit()
+    if not notif:
+        return jsonify({'error': 'Notificación no encontrada.'}), 404
+    if notif.user_role != user.role:
+        return jsonify({'error': 'No tienes permisos para modificar notificaciones de otro rol.'}), 403
+    notif.read = True
+    db.session.commit()
     return jsonify(serialize_database(user))
 
 
@@ -1380,7 +1434,7 @@ def read_notification(notification_id: str):
 @login_required
 def read_all_notifications():
     user = get_current_user()
-    Notification.query.update({'read': True})
+    Notification.query.filter_by(user_role=user.role).update({'read': True})
     db.session.commit()
     return jsonify(serialize_database(user))
 
@@ -1412,8 +1466,9 @@ def create_support_ticket():
 
 # --- Reportes (Vista previa + Exportación real PDF y Excel) ---
 @api_bp.get('/reports/preview')
-@login_required
+@role_required('docente', 'director', 'admin')
 def report_preview():
+    user = get_current_user()
     report_type = request.args.get('type', 'avance_silabico')
     period = request.args.get('period') or get_active_period_code()
     section_id = request.args.get('sectionId', '')
@@ -1421,23 +1476,39 @@ def report_preview():
     date_from = request.args.get('dateFrom', '')
     date_to = request.args.get('dateTo', '')
 
-    title, headers, rows = build_report_data(report_type, period, section_id, school, date_from, date_to)
+    teacher_scope: str | None = None
+    if user.role == 'docente':
+        teacher = _get_teacher_for_user(user)
+        teacher_scope = teacher.id if teacher else '__none__'
+
+    title, headers, rows = build_report_data(
+        report_type, period, section_id, school, date_from, date_to, teacher_id=teacher_scope
+    )
     return jsonify({'title': title, 'headers': headers, 'rows': rows})
 
 
 @api_bp.get('/reports/export')
-@login_required
+@role_required('docente', 'director', 'admin')
 def report_export():
     user = get_current_user()
     report_type = request.args.get('type', 'avance_silabico')
     fmt = request.args.get('format', 'pdf').lower()
+    if fmt not in ('pdf', 'xlsx'):
+        return jsonify({'error': 'Formato de exportación inválido. Usa pdf o xlsx.'}), 400
     period = request.args.get('period') or get_active_period_code()
     section_id = request.args.get('sectionId', '')
     school = request.args.get('school', '')
     date_from = request.args.get('dateFrom', '')
     date_to = request.args.get('dateTo', '')
 
-    title, headers, rows = build_report_data(report_type, period, section_id, school, date_from, date_to)
+    teacher_scope: str | None = None
+    if user.role == 'docente':
+        teacher = _get_teacher_for_user(user)
+        teacher_scope = teacher.id if teacher else '__none__'
+
+    title, headers, rows = build_report_data(
+        report_type, period, section_id, school, date_from, date_to, teacher_id=teacher_scope
+    )
     log_audit('EXPORT', 'Report', report_type, f'Descarga de {title} en formato {fmt.upper()} (Periodo {period})', actor=user)
     db.session.commit()
 

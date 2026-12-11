@@ -89,6 +89,8 @@ class Teacher(db.Model):
     account_status = db.Column(db.String(20), nullable=False, default='Activa')
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
+    user = db.relationship('User', lazy='select')
+
     __table_args__ = (
         db.CheckConstraint('max_weekly_hours >= 4 AND max_weekly_hours <= 40', name='ck_teacher_max_hours'),
     )
@@ -106,6 +108,8 @@ class Student(db.Model):
     semester = db.Column(db.String(10), nullable=False)
     status = db.Column(db.String(20), nullable=False, default='Activo')
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+    user = db.relationship('User', lazy='select')
 
 
 class CourseSection(db.Model):
@@ -162,6 +166,8 @@ class Syllabus(db.Model):
     uploaded_file_name = db.Column(db.String(160), nullable=True)
     observations = db.Column(db.Text, nullable=True)
     sections_json = db.Column(db.Text, nullable=False, default='{}')
+
+    section = db.relationship('CourseSection', lazy='select')
 
     __table_args__ = (
         db.CheckConstraint(
@@ -269,6 +275,8 @@ class SectionGradeMeta(db.Model):
     published = db.Column(db.Boolean, nullable=False, default=False)
     published_at = db.Column(db.String(40), nullable=True)
 
+    section = db.relationship('CourseSection', lazy='select')
+
 
 class Act(db.Model):
     __tablename__ = 'acts'
@@ -282,6 +290,8 @@ class Act(db.Model):
     signed_by = db.Column(db.String(140), nullable=True)
     signed_at = db.Column(db.String(40), nullable=True)
     verification_code = db.Column(db.String(60), nullable=True)
+
+    section = db.relationship('CourseSection', lazy='select')
 
     __table_args__ = (
         db.CheckConstraint(

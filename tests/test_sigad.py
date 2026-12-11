@@ -271,3 +271,147 @@ def test_p1_schedule_conflict_pdf_escaping_grades_and_act_preconditions(client):
     assert c.post('/api/acts/act-prog1/close').status_code == 200
 
 
+def test_p0_1_fk_creation_teachers_students_sections(client):
+    c, _ = client
+    login_as(c, 'ADM-00012', 'Admin2026!')
+
+    # Create teacher (User + Teacher with PRAGMA foreign_keys=ON)
+    t_res = c.post('/api/teachers', json={
+        'code': 'DOC-P01',
+        'fullName': 'Dr. Prueba P0',
+        'email': 'prueba.p0@unaj.edu.pe',
+        'school': 'Ingeniería de Sistemas',
+        'maxWeeklyHours': 20,
+    })
+    assert t_res.status_code == 201
+    new_teacher = next(t for t in t_res.get_json()['teachers'] if t['code'] == 'DOC-P01')
+
+    # Create student (User + Student with PRAGMA foreign_keys=ON)
+    st_res = c.post('/api/students', json={
+        'code': 'EST-P01',
+        'fullName': 'Pérez Quispe, Juan',
+        'email': 'juan.perez@est.unaj.edu.pe',
+        'school': 'Ingeniería de Sistemas',
+        'semester': 'II',
+    })
+    assert st_res.status_code == 201
+
+    # Create section (CourseSection + Syllabus + Act + SectionGradeMeta)
+    sec_res = c.post('/api/sections', json={
+        'periodCode': '2026-II',
+        'subjectId': 'sub-alg',
+        'teacherId': new_teacher['id'],
+        'section': 'A',
+        'room': 'Aula 404',
+        'maxCapacity': 35,
+    })
+    assert sec_res.status_code == 201
+
+
+def test_p0_2_role_scoped_bootstrap_and_privacy(client):
+    c, _ = client
+
+    # Student sees only own profile, own enrolled sections, own attendance, no acts/auditLogs, no teacher phones
+    login_as(c, 'EST-23014', 'Estudiante2026!')
+    st_data = c.get('/api/bootstrap').get_json()
+    assert [s['id'] for s in st_data['students']] == ['est-1']
+    assert st_data['auditLogs'] == []
+    assert st_data['acts'] == []
+    assert all(sec['enrolledStudentIds'] == ['est-1'] for sec in st_data['sections'])
+    assert all(t['phone'] == '' for t in st_data['teachers'])
+    assert all(syl['status'] == 'Aprobado' for syl in st_data['syllabi'])
+    for att in st_data['attendanceRecords']:
+        assert set(att['entries'].keys()).issubset({'est-1'})
+
+    # Docente sees only own profile, own assigned sections (NOT sec-bd), and no auditLogs
+    login_as(c, 'DOC-00125', 'Docente2026!')
+    doc_data = c.get('/api/bootstrap').get_json()
+    assert [t['id'] for t in doc_data['teachers']] == ['doc-1']
+    assert 'sec-bd' not in {sec['id'] for sec in doc_data['sections']}
+    assert doc_data['auditLogs'] == []
+
+    # Admin sees full institutional dataset including auditLogs and all sections
+    login_as(c, 'ADM-00012', 'Admin2026!')
+    adm_data = c.get('/api/bootstrap').get_json()
+    assert 'sec-bd' in {sec['id'] for sec in adm_data['sections']}
+    assert len(adm_data['auditLogs']) > 0
+
+
+def test_p0_3_and_p0_4_anti_idor_and_closed_act_lock(client):
+    c, _ = client
+
+    # Login as doc-2 (Elena Apaza, owns sec-bd ONLY)
+    assert login_as(c, 'DOC-00148', 'Docente2026!').status_code == 200
+
+    # Attempting to mutate doc-1's sections/acts must return 403
+    assert c.put('/api/syllabi/sec-prog1', json={'sections': {'summary': 'Hack'}}).status_code == 403
+    assert c.post('/api/sessions', json={
+        'sectionId': 'sec-prog1', 'date': '2026-11-20', 'topic': 'Hack'
+    }).status_code == 403
+    assert c.put('/api/attendance', json={
+        'sectionId': 'sec-prog1', 'date': '2026-11-20', 'entries': {}
+    }).status_code == 403
+    assert c.post('/api/evaluations', json={
+        'sectionId': 'sec-prog1', 'name': 'Hack', 'type': 'Práctica', 'scheduledDate': '2026-11-20', 'weight': 10
+    }).status_code == 403
+    assert c.put('/api/evaluations/weights', json={'sectionId': 'sec-prog1', 'weights': {}}).status_code == 403
+    assert c.put('/api/grades/sec-prog1', json={'scores': {}}).status_code == 403
+    assert c.post('/api/grades/sec-prog1/publish').status_code == 403
+    assert c.post('/api/acts/act-mat/confirm').status_code == 403
+    assert c.post('/api/acts/act-mat/request-correction', json={'note': 'Hack'}).status_code == 403
+    assert c.post('/api/acts/act-mat/close').status_code == 403
+
+    # Attempting PATCH /api/teacher/contact with doc-1's teacherId must update doc-2, NOT doc-1
+    patch_res = c.patch('/api/teacher/contact', json={
+        'teacherId': 'doc-1',
+        'email': 'elena.apaza@unaj.edu.pe',
+        'phone': '+51 999 888 777',
+    })
+    assert patch_res.status_code == 200
+    assert patch_res.get_json()['teachers'][0]['id'] == 'doc-2'
+    assert patch_res.get_json()['teachers'][0]['phone'] == '+51 999 888 777'
+
+    # Verify doc-1 was untouched and test P0-4 closed act immutability
+    assert login_as(c, 'DOC-00125', 'Docente2026!').status_code == 200
+    doc1 = c.get('/api/bootstrap').get_json()['teachers'][0]
+    assert doc1['phone'] != '+51 999 888 777'
+
+    # Close act-mat, then verify publish_grades, create_evaluation, update_weights, save_grades are all blocked
+    assert c.post('/api/acts/act-mat/close').status_code == 200
+    assert c.post('/api/grades/sec-mat/publish').status_code == 400
+    assert c.post('/api/evaluations', json={
+        'sectionId': 'sec-mat', 'name': 'Post-Cierre', 'type': 'Examen', 'scheduledDate': '2026-12-10', 'weight': 10
+    }).status_code == 400
+    assert c.put('/api/evaluations/weights', json={'sectionId': 'sec-mat', 'weights': {'ev-mat-1': 50}}).status_code == 400
+
+
+def test_p0_5_and_p0_7_reports_notifications_and_csrf(client):
+    c, _ = client
+
+    # P0-5: Student cannot preview or export institutional reports
+    login_as(c, 'EST-23014', 'Estudiante2026!')
+    assert c.get('/api/reports/preview?type=carga_docente').status_code == 403
+    assert c.get('/api/reports/export?type=carga_docente&format=pdf').status_code == 403
+
+    # P0-5: Student read-all notifications must NOT mark docente notifications as read
+    assert c.post('/api/notifications/read-all').status_code == 200
+    login_as(c, 'DOC-00125', 'Docente2026!')
+    doc_boot = c.get('/api/bootstrap').get_json()
+    assert any(not n['read'] for n in doc_boot['notifications'])
+
+    # P0-5: Docente report preview only includes own sections (NOT Base de Datos I owned by doc-2)
+    rep = c.get('/api/reports/preview?type=avance_silabico&period=2026-II')
+    assert rep.status_code == 200
+    rows_text = ' '.join(' '.join(str(cell) for cell in row) for row in rep.get_json()['rows'])
+    assert 'Base de Datos I' not in rows_text
+    assert 'Programación I' in rows_text
+
+    # P0-7: Cross-origin mutating request is rejected by CSRF Origin guard
+    csrf_res = c.post(
+        '/api/notifications/read-all',
+        headers={'Origin': 'https://evil-attacker.example'},
+    )
+    assert csrf_res.status_code == 403
+
+
+

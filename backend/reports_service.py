@@ -103,14 +103,19 @@ def build_report_data(
     school: str = '',
     date_from: str = '',
     date_to: str = '',
+    teacher_id: str | None = None,
 ) -> tuple[str, list[str], list[list[str | int | float]]]:
     title = REPORT_TITLES.get(report_type, 'Reporte Académico SIGAD UNAJ')
 
     sections_q = CourseSection.query.filter_by(is_active=True)
+    if teacher_id:
+        sections_q = sections_q.filter(CourseSection.teacher_id == teacher_id)
     if period_code and period_code != 'Todos':
         period = AcademicPeriod.query.filter_by(code=period_code, is_active=True).first()
         if period:
             sections_q = sections_q.filter(CourseSection.period_id == period.id)
+        else:
+            sections_q = sections_q.filter(CourseSection.id == '')
     if section_id:
         sections_q = sections_q.filter(CourseSection.id == section_id)
 
@@ -258,7 +263,10 @@ def build_report_data(
 
     elif report_type == 'carga_docente':
         headers = ['Código Doc.', 'Docente', 'Escuela', 'Categoría', 'Cursos', 'Horas Asignadas', 'Tope Máximo', 'Ocupación', 'Control']
-        teachers = Teacher.query.filter_by(is_active=True).all()
+        teachers_q = Teacher.query.filter_by(is_active=True)
+        if teacher_id:
+            teachers_q = teachers_q.filter(Teacher.id == teacher_id)
+        teachers = teachers_q.all()
         if school and school != 'Todas las escuelas':
             teachers = [t for t in teachers if t.school == school]
         for t in teachers:

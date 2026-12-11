@@ -109,7 +109,7 @@ export function CoursesPage({
                 className={`h-full rounded-full ${
                   weeklyHours > currentTeacher.maxWeeklyHours ? 'bg-rose-500' : 'bg-indigo-600'
                 }`}
-                style={{ width: `${Math.min(100, (weeklyHours / currentTeacher.maxWeeklyHours) * 100)}%` }}
+                style={{ width: `${Math.min(100, (weeklyHours / Math.max(1, currentTeacher.maxWeeklyHours)) * 100)}%` }}
               />
             </div>
           </div>
@@ -216,7 +216,8 @@ export function CoursesPage({
         ) : view === 'cards' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filtered.map((sec) => {
-              const sub = db.subjects.find((s) => s.id === sec.subjectId)!
+              const sub = db.subjects.find((s) => s.id === sec.subjectId)
+              if (!sub) return null
               const sesProg = calculateSectionSessionProgress(sec, db.sessions)
               return (
                 <article
@@ -298,7 +299,8 @@ export function CoursesPage({
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filtered.map((sec) => {
-                    const sub = db.subjects.find((s) => s.id === sec.subjectId)!
+                    const sub = db.subjects.find((s) => s.id === sec.subjectId)
+                    if (!sub) return null
                     return (
                       <tr key={sec.id} className="hover:bg-slate-50/70">
                         <td className="py-3 px-3 font-bold text-unaj-800">{sub.code}</td>
@@ -337,7 +339,8 @@ export function CoursesPage({
             {/* Mobile Responsive Fallback Cards */}
             <div className="md:hidden space-y-3">
               {filtered.map((sec) => {
-                const sub = db.subjects.find((s) => s.id === sec.subjectId)!
+                const sub = db.subjects.find((s) => s.id === sec.subjectId)
+                if (!sub) return null
                 return (
                   <div key={sec.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
                     <div className="flex items-center justify-between">

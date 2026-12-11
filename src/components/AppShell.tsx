@@ -31,7 +31,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { DEMO_ACCOUNTS, useAcademic } from '../context/AcademicContext'
+import { DEMO_ACCOUNTS, IS_DEMO_MODE, useAcademic } from '../context/AcademicContext'
 import {
   AdminNavPage,
   DirectorNavPage,
@@ -491,25 +491,29 @@ export function AppShell({
                     <KeyRound size={15} className="text-slate-400" />
                     Cambiar contraseña
                   </button>
-                  <div className="px-4 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Cambiar vista de rol (Demo)
-                  </div>
-                  {(['docente', 'director', 'admin', 'estudiante'] as UserRole[]).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={async () => {
-                        setUserMenuOpen(false)
-                        await switchDemoRole(r)
-                      }}
-                      className={`w-full px-4 py-1.5 text-left text-xs flex items-center justify-between hover:bg-unaj-50 ${
-                        role === r ? 'font-bold text-unaj-800 bg-unaj-50/70' : 'text-slate-600'
-                      }`}
-                    >
-                      <span>{DEMO_ACCOUNTS[r].label}</span>
-                      {role === r && <Check size={14} className="text-unaj-700" />}
-                    </button>
-                  ))}
+                  {IS_DEMO_MODE && (
+                    <>
+                      <div className="px-4 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Cambiar vista de rol (Demo)
+                      </div>
+                      {(['docente', 'director', 'admin', 'estudiante'] as UserRole[]).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={async () => {
+                            setUserMenuOpen(false)
+                            await switchDemoRole(r)
+                          }}
+                          className={`w-full px-4 py-1.5 text-left text-xs flex items-center justify-between hover:bg-unaj-50 ${
+                            role === r ? 'font-bold text-unaj-800 bg-unaj-50/70' : 'text-slate-600'
+                          }`}
+                        >
+                          <span>{DEMO_ACCOUNTS[r].label}</span>
+                          {role === r && <Check size={14} className="text-unaj-700" />}
+                        </button>
+                      ))}
+                    </>
+                  )}
                   <div className="my-1.5 border-t border-slate-100" />
                   <button
                     type="button"

@@ -17,6 +17,8 @@ import {
   UserRole,
 } from '../types/academic'
 
+export const IS_DEMO_MODE = Boolean(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true')
+
 export const DEMO_ACCOUNTS: Record<
   UserRole,
   { label: string; username: string; email: string; password: string; name: string }
@@ -199,12 +201,14 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         if (!active) return
         if (err instanceof ApiUnavailableError) {
           setBackendConnected(false)
-          const localDb = await academicService.loadDatabase()
-          const localSession = academicService.loadSession()
-          setDb(localDb)
-          if (localSession?.signedIn) {
-            setRole(localSession.role)
-            setSignedIn(true)
+          if (IS_DEMO_MODE) {
+            const localDb = await academicService.loadDatabase()
+            const localSession = academicService.loadSession()
+            setDb(localDb)
+            if (localSession?.signedIn) {
+              setRole(localSession.role)
+              setSignedIn(true)
+            }
           }
         }
       } finally {
@@ -290,12 +294,17 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
           }
           return false
         }
-        if (err instanceof ApiUnavailableError && localFallback) {
+        if (err instanceof ApiUnavailableError && localFallback && IS_DEMO_MODE) {
           setBackendConnected(false)
           const next = localFallback(db)
           syncLocal(next)
           if (successMsg) notify(successMsg, 'success')
           return true
+        }
+        if (err instanceof ApiUnavailableError) {
+          setBackendConnected(false)
+          notify('No se pudo conectar con el servidor institucional. Intenta nuevamente.', 'error')
+          return false
         }
         notify('No se pudo completar la operación.', 'error')
         return false
@@ -320,13 +329,24 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         }
         if (err instanceof ApiUnavailableError) {
           setBackendConnected(false)
+          if (!IS_DEMO_MODE) {
+            return {
+              ok: false,
+              error: 'El servidor institucional no está disponible en este momento. Intenta nuevamente.',
+            }
+          }
           const lower = username.trim().toLowerCase()
-          const matchedRole =
-            (Object.keys(DEMO_ACCOUNTS) as UserRole[]).find(
-              (r) =>
-                DEMO_ACCOUNTS[r].email.toLowerCase() === lower ||
-                DEMO_ACCOUNTS[r].username.toLowerCase() === lower
-            ) || 'docente'
+          const matchedRole = (Object.keys(DEMO_ACCOUNTS) as UserRole[]).find(
+            (r) =>
+              DEMO_ACCOUNTS[r].email.toLowerCase() === lower ||
+              DEMO_ACCOUNTS[r].username.toLowerCase() === lower
+          )
+          if (!matchedRole || DEMO_ACCOUNTS[matchedRole].password !== password) {
+            return {
+              ok: false,
+              error: 'Credenciales incorrectas o servidor no disponible.',
+            }
+          }
           const localDb = await academicService.loadDatabase()
           setDb(localDb)
           setRole(matchedRole)
@@ -378,6 +398,7 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
 
   const switchDemoRole = useCallback(
     async (targetRole: UserRole) => {
+      if (!IS_DEMO_MODE) return
       const account = DEMO_ACCOUNTS[targetRole]
       await login(account.email, account.password, false)
     },
@@ -386,12 +407,12 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
 
   const currentTeacher = useMemo(() => {
     const email = db.currentUser?.email?.toLowerCase()
-    return db.teachers.find((t) => t.email.toLowerCase() === email) || db.teachers[0]
+    return db.teachers.find((t) => t.email.toLowerCase() === email) || db.teachers[0] || initialDatabase.teachers[0]
   }, [db.currentUser, db.teachers])
 
   const currentStudent = useMemo(() => {
     const email = db.currentUser?.email?.toLowerCase()
-    return db.students.find((s) => s.email.toLowerCase() === email) || db.students[0]
+    return db.students.find((s) => s.email.toLowerCase() === email) || db.students[0] || initialDatabase.students[0]
   }, [db.currentUser, db.students])
 
   const value: AcademicContextValue = {

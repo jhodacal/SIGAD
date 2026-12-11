@@ -1,6 +1,7 @@
 import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
+from .extensions import db
 from .models import (
     AcademicPeriod,
     Act,
@@ -35,26 +36,231 @@ def get_active_period_code() -> str:
     return periods[0].code if periods else '2026-II'
 
 
+def _find_teacher_for_user(user: User | None) -> Teacher | None:
+    if not user:
+        return None
+    return Teacher.query.filter(
+        Teacher.is_active.is_(True),
+        db.or_(Teacher.user_id == user.id, db.func.lower(Teacher.email) == user.email.lower()),
+    ).first()
+
+
+def _find_student_for_user(user: User | None) -> Student | None:
+    if not user:
+        return None
+    return Student.query.filter(
+        Student.is_active.is_(True),
+        db.or_(Student.user_id == user.id, db.func.lower(Student.email) == user.email.lower()),
+    ).first()
+
+
 def serialize_database(current_user: User | None = None) -> dict:
+    role = current_user.role if current_user else None
     periods = AcademicPeriod.query.filter_by(is_active=True).order_by(AcademicPeriod.code.desc()).all()
     active_period = get_active_period_code()
-
-    subjects = Subject.query.filter_by(is_active=True).order_by(Subject.code).all()
     careers = Career.query.filter_by(is_active=True).order_by(Career.name).all()
-    teachers = Teacher.query.filter_by(is_active=True).order_by(Teacher.code).all()
-    students = Student.query.filter_by(is_active=True).order_by(Student.code).all()
-    sections = CourseSection.query.filter_by(is_active=True).all()
-    enrollments = Enrollment.query.filter_by(is_active=True).all()
-    syllabi = Syllabus.query.all()
-    sessions = ClassSession.query.filter_by(is_active=True).order_by(ClassSession.date.desc(), ClassSession.session_number.desc()).all()
-    attendance_sessions = AttendanceSession.query.order_by(AttendanceSession.date.desc()).all()
-    evaluations = Evaluation.query.filter_by(is_active=True).order_by(Evaluation.scheduled_date).all()
-    grade_records = GradeRecord.query.all()
-    grade_metas = SectionGradeMeta.query.all()
-    acts = Act.query.all()
-    notifications = Notification.query.order_by(Notification.created_at.desc()).all()
-    tickets = SupportTicket.query.order_by(SupportTicket.created_at.desc()).all()
-    audit_logs = AuditLog.query.order_by(AuditLog.created_at.desc()).limit(60).all()
+
+    if role == 'estudiante':
+        st_rec = _find_student_for_user(current_user)
+        students = [st_rec] if st_rec else []
+        student_id = st_rec.id if st_rec else None
+        enrollments = (
+            Enrollment.query.filter_by(student_id=student_id, is_active=True).all()
+            if student_id
+            else []
+        )
+        allowed_section_ids = {enr.section_id for enr in enrollments}
+        sections = (
+            CourseSection.query.filter(
+                CourseSection.is_active.is_(True),
+                CourseSection.id.in_(allowed_section_ids),
+            ).all()
+            if allowed_section_ids
+            else []
+        )
+        subject_ids = {sec.subject_id for sec in sections}
+        teacher_ids = {sec.teacher_id for sec in sections}
+        subjects = (
+            Subject.query.filter(Subject.is_active.is_(True), Subject.id.in_(subject_ids)).order_by(Subject.code).all()
+            if subject_ids
+            else []
+        )
+        teachers = (
+            Teacher.query.filter(Teacher.is_active.is_(True), Teacher.id.in_(teacher_ids)).order_by(Teacher.code).all()
+            if teacher_ids
+            else []
+        )
+        syllabi = (
+            Syllabus.query.filter(
+                Syllabus.section_id.in_(allowed_section_ids),
+                Syllabus.status == 'Aprobado',
+            ).all()
+            if allowed_section_ids
+            else []
+        )
+        sessions = (
+            ClassSession.query.filter(
+                ClassSession.is_active.is_(True),
+                ClassSession.section_id.in_(allowed_section_ids),
+            )
+            .order_by(ClassSession.date.desc(), ClassSession.session_number.desc())
+            .all()
+            if allowed_section_ids
+            else []
+        )
+        attendance_sessions = (
+            AttendanceSession.query.filter(AttendanceSession.section_id.in_(allowed_section_ids))
+            .order_by(AttendanceSession.date.desc())
+            .all()
+            if allowed_section_ids
+            else []
+        )
+        evaluations = (
+            Evaluation.query.filter(
+                Evaluation.is_active.is_(True),
+                Evaluation.section_id.in_(allowed_section_ids),
+            )
+            .order_by(Evaluation.scheduled_date)
+            .all()
+            if allowed_section_ids
+            else []
+        )
+        grade_metas = (
+            SectionGradeMeta.query.filter(SectionGradeMeta.section_id.in_(allowed_section_ids)).all()
+            if allowed_section_ids
+            else []
+        )
+        eval_ids = [ev.id for ev in evaluations]
+        grade_records = (
+            GradeRecord.query.filter(
+                GradeRecord.evaluation_id.in_(eval_ids),
+                GradeRecord.student_id == student_id,
+            ).all()
+            if eval_ids and student_id
+            else []
+        )
+        acts = []
+        notifications = Notification.query.filter_by(user_role='estudiante').order_by(Notification.created_at.desc()).all()
+        tickets = (
+            SupportTicket.query.filter_by(user_id=current_user.id).order_by(SupportTicket.created_at.desc()).all()
+            if current_user
+            else []
+        )
+        audit_logs = []
+
+    elif role == 'docente':
+        t_rec = _find_teacher_for_user(current_user)
+        teachers = [t_rec] if t_rec else []
+        sections = (
+            CourseSection.query.filter_by(teacher_id=t_rec.id, is_active=True).all()
+            if t_rec
+            else []
+        )
+        allowed_section_ids = {sec.id for sec in sections}
+        enrollments = (
+            Enrollment.query.filter(
+                Enrollment.is_active.is_(True),
+                Enrollment.section_id.in_(allowed_section_ids),
+            ).all()
+            if allowed_section_ids
+            else []
+        )
+        student_ids = {enr.student_id for enr in enrollments}
+        subject_ids = {sec.subject_id for sec in sections}
+        students = (
+            Student.query.filter(Student.is_active.is_(True), Student.id.in_(student_ids)).order_by(Student.code).all()
+            if student_ids
+            else []
+        )
+        subjects = (
+            Subject.query.filter(Subject.is_active.is_(True), Subject.id.in_(subject_ids)).order_by(Subject.code).all()
+            if subject_ids
+            else []
+        )
+        syllabi = (
+            Syllabus.query.filter(Syllabus.section_id.in_(allowed_section_ids)).all()
+            if allowed_section_ids
+            else []
+        )
+        sessions = (
+            ClassSession.query.filter(
+                ClassSession.is_active.is_(True),
+                ClassSession.section_id.in_(allowed_section_ids),
+            )
+            .order_by(ClassSession.date.desc(), ClassSession.session_number.desc())
+            .all()
+            if allowed_section_ids
+            else []
+        )
+        attendance_sessions = (
+            AttendanceSession.query.filter(AttendanceSession.section_id.in_(allowed_section_ids))
+            .order_by(AttendanceSession.date.desc())
+            .all()
+            if allowed_section_ids
+            else []
+        )
+        evaluations = (
+            Evaluation.query.filter(
+                Evaluation.is_active.is_(True),
+                Evaluation.section_id.in_(allowed_section_ids),
+            )
+            .order_by(Evaluation.scheduled_date)
+            .all()
+            if allowed_section_ids
+            else []
+        )
+        grade_metas = (
+            SectionGradeMeta.query.filter(SectionGradeMeta.section_id.in_(allowed_section_ids)).all()
+            if allowed_section_ids
+            else []
+        )
+        eval_ids = [ev.id for ev in evaluations]
+        grade_records = (
+            GradeRecord.query.filter(GradeRecord.evaluation_id.in_(eval_ids)).all()
+            if eval_ids
+            else []
+        )
+        acts = (
+            Act.query.filter(Act.section_id.in_(allowed_section_ids)).all()
+            if allowed_section_ids
+            else []
+        )
+        notifications = Notification.query.filter_by(user_role='docente').order_by(Notification.created_at.desc()).all()
+        tickets = (
+            SupportTicket.query.filter_by(user_id=current_user.id).order_by(SupportTicket.created_at.desc()).all()
+            if current_user
+            else []
+        )
+        audit_logs = []
+
+    else:
+        # director or admin
+        subjects = Subject.query.filter_by(is_active=True).order_by(Subject.code).all()
+        teachers = Teacher.query.filter_by(is_active=True).order_by(Teacher.code).all()
+        students = Student.query.filter_by(is_active=True).order_by(Student.code).all()
+        sections = CourseSection.query.filter_by(is_active=True).all()
+        enrollments = Enrollment.query.filter_by(is_active=True).all()
+        syllabi = Syllabus.query.all()
+        sessions = ClassSession.query.filter_by(is_active=True).order_by(ClassSession.date.desc(), ClassSession.session_number.desc()).all()
+        attendance_sessions = AttendanceSession.query.order_by(AttendanceSession.date.desc()).all()
+        evaluations = Evaluation.query.filter_by(is_active=True).order_by(Evaluation.scheduled_date).all()
+        grade_records = GradeRecord.query.all()
+        grade_metas = SectionGradeMeta.query.all()
+        acts = Act.query.all()
+        if role in ('director', 'admin'):
+            notifications = Notification.query.filter_by(user_role=role).order_by(Notification.created_at.desc()).all()
+        else:
+            notifications = []
+        if role == 'admin':
+            tickets = SupportTicket.query.order_by(SupportTicket.created_at.desc()).all()
+            audit_logs = AuditLog.query.order_by(AuditLog.created_at.desc()).limit(60).all()
+        else:
+            tickets = (
+                SupportTicket.query.filter_by(user_id=current_user.id).order_by(SupportTicket.created_at.desc()).all()
+                if current_user
+                else []
+            )
+            audit_logs = []
 
     enrolled_by_section: dict[str, list[str]] = {}
     for enr in enrollments:
@@ -70,14 +276,9 @@ def serialize_database(current_user: User | None = None) -> dict:
             'publishedAt': meta.published_at if meta else None,
             'scores': {},
         }
-    is_student = bool(current_user and current_user.role == 'estudiante')
-    current_student_id: str | None = None
-    if is_student and current_user:
-        st_rec = Student.query.filter(
-            Student.is_active.is_(True),
-            (Student.user_id == current_user.id) | (Student.email == current_user.email),
-        ).first()
-        current_student_id = st_rec.id if st_rec else None
+
+    is_student = role == 'estudiante'
+    only_student_id = students[0].id if is_student and students else None
 
     for gr in grade_records:
         sec_id = eval_section_map.get(gr.evaluation_id)
@@ -86,7 +287,7 @@ def serialize_database(current_user: User | None = None) -> dict:
         if is_student:
             if not grade_states[sec_id]['published']:
                 continue
-            if current_student_id and gr.student_id != current_student_id:
+            if only_student_id and gr.student_id != only_student_id:
                 continue
         scores_map = grade_states[sec_id]['scores'].setdefault(gr.student_id, {})
         scores_map[gr.evaluation_id] = '' if gr.score is None else gr.score
@@ -135,14 +336,14 @@ def serialize_database(current_user: User | None = None) -> dict:
                 'fullName': t.full_name,
                 'shortName': t.short_name,
                 'email': t.email,
-                'phone': t.phone,
+                'phone': '' if is_student else t.phone,
                 'school': t.school,
                 'faculty': t.faculty,
                 'category': t.category,
-                'laborCondition': t.labor_condition,
+                'laborCondition': '' if is_student else t.labor_condition,
                 'academicDegree': t.academic_degree,
                 'specialty': t.specialty,
-                'maxWeeklyHours': t.max_weekly_hours,
+                'maxWeeklyHours': 0 if is_student else t.max_weekly_hours,
                 'accountStatus': t.account_status,
             }
             for t in teachers
@@ -223,6 +424,7 @@ def serialize_database(current_user: User | None = None) -> dict:
                         'observation': det.observation,
                     }
                     for det in att.details
+                    if not is_student or (only_student_id and det.student_id == only_student_id)
                 },
             }
             for att in attendance_sessions

@@ -50,11 +50,12 @@ export function SyllabiPage() {
   )
 
   const rows = useMemo(() => {
-    return teacherSections.map((sec) => {
-      const sub = db.subjects.find((item) => item.id === sec.subjectId)!
+    return teacherSections.flatMap((sec) => {
+      const sub = db.subjects.find((item) => item.id === sec.subjectId)
+      if (!sub) return []
       const syl = db.syllabi.find((item) => item.sectionId === sec.id)
       const progress = calculateSyllabusProgress(syl)
-      return { sec, sub, syl, progress }
+      return [{ sec, sub, syl, progress }]
     })
   }, [teacherSections, db.subjects, db.syllabi])
 
@@ -65,15 +66,15 @@ export function SyllabiPage() {
     if (!targetSec) return
     const targetSyl = syl || db.syllabi.find((item) => item.sectionId === targetSec.id)
     setEditingSectionId(targetSec.id)
-    setFormSections(targetSyl ? { ...targetSyl.sections } : { ...EMPTY_SECTIONS })
+    setFormSections({ ...EMPTY_SECTIONS, ...(targetSyl?.sections || {}) })
     setUploadedFileName(targetSyl?.uploadedFileName || '')
     setStepIndex(0)
     setEditorOpen(true)
   }
 
   const formProgress = useMemo(() => {
-    const keys = Object.keys(formSections) as (keyof SyllabusSectionsData)[]
-    const filled = keys.filter((k) => formSections[k].trim().length >= 12).length
+    const keys = Object.keys(EMPTY_SECTIONS) as (keyof SyllabusSectionsData)[]
+    const filled = keys.filter((k) => (formSections[k] || '').trim().length >= 12).length
     return Math.round((filled / keys.length) * 100)
   }, [formSections])
 
@@ -372,7 +373,7 @@ export function SyllabiPage() {
                   const id = e.target.value
                   const syl = db.syllabi.find((s) => s.sectionId === id)
                   setEditingSectionId(id)
-                  setFormSections(syl ? { ...syl.sections } : { ...EMPTY_SECTIONS })
+                  setFormSections({ ...EMPTY_SECTIONS, ...(syl?.sections || {}) })
                   setUploadedFileName(syl?.uploadedFileName || '')
                 }}
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold"
@@ -402,7 +403,7 @@ export function SyllabiPage() {
           {/* Stepper of 9 sections */}
           <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
             {SYLLABUS_SECTION_KEYS.map((item, idx) => {
-              const filled = formSections[item.key].trim().length >= 12
+              const filled = (formSections[item.key] || '').trim().length >= 12
               const active = stepIndex === idx
               return (
                 <button
@@ -434,7 +435,7 @@ export function SyllabiPage() {
             </label>
             <textarea
               rows={5}
-              value={formSections[SYLLABUS_SECTION_KEYS[stepIndex].key]}
+              value={formSections[SYLLABUS_SECTION_KEYS[stepIndex].key] ?? ''}
               onChange={(e) =>
                 setFormSections((prev) => ({
                   ...prev,
