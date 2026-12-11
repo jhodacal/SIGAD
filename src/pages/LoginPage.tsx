@@ -22,12 +22,12 @@ import { UserRole } from '../types/academic'
 
 const ROLE_META: Record<
   UserRole,
-  { icon: React.ComponentType<{ size?: number; className?: string }>; badge: string }
+  { icon: React.ComponentType<{ size?: number; className?: string }> }
 > = {
-  docente: { icon: GraduationCap, badge: 'Principal' },
-  director: { icon: Building2, badge: 'Gestión' },
-  admin: { icon: Shield, badge: 'Control' },
-  estudiante: { icon: BookOpen, badge: 'Consulta' },
+  docente: { icon: GraduationCap },
+  director: { icon: Building2 },
+  admin: { icon: Shield },
+  estudiante: { icon: BookOpen },
 }
 
 export function LoginPage() {

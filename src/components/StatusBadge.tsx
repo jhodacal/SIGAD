@@ -2,6 +2,7 @@ type Variant = 'success' | 'warning' | 'error' | 'info' | 'neutral'
 
 const STATUS_VARIANT: Record<string, Variant> = {
   Aprobado: 'success',
+  Publicado: 'success',
   'En curso': 'success',
   Activa: 'success',
   Activo: 'success',

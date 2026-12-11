@@ -1,30 +1,38 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Award,
   BarChart3,
+  BookMarked,
   BookOpen,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
   Clock3,
   Download,
+  Eye,
+  MapPin,
   TrendingUp,
   Users,
 } from 'lucide-react'
+import { EmptyState } from '../../components/EmptyState'
+import { Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusBadge } from '../../components/StatusBadge'
 import { useAcademic } from '../../context/AcademicContext'
-import { StudentNavPage } from '../../types/academic'
+import { apiClient } from '../../services/apiClient'
+import { StudentNavPage, SyllabusRecord } from '../../types/academic'
 import {
   calculateSectionSessionProgress,
   calculateStudentAttendanceSummary,
   calculateStudentAverage,
   formatShortDate,
+  SYLLABUS_SECTION_KEYS,
 } from '../../utils/calculations'
 import { downloadInstitutionalDocument } from '../../utils/exporters'
 
 const PASSING_MIN = 11
+const WEEK_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'] as const
 const SEGMENT_COLORS = [
   'bg-[#163d63]',
   'bg-[#1e6495]',
@@ -33,6 +41,12 @@ const SEGMENT_COLORS = [
   'bg-[#3b82f6]',
 ]
 
+function formatDecimalHour(value: number): string {
+  const hours = Math.floor(value)
+  const minutes = Math.round((value - hours) * 60)
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+}
+
 export function StudentPage({
   activePage,
   onNavigate,
@@ -40,7 +54,14 @@ export function StudentPage({
   activePage: StudentNavPage
   onNavigate: (page: StudentNavPage) => void
 }) {
-  const { db, currentStudent, notify, refreshDatabase } = useAcademic()
+  const { db, currentStudent, backendConnected, notify, refreshDatabase } = useAcademic()
+  const [viewingSyllabus, setViewingSyllabus] = useState<{
+    courseName: string
+    code: string
+    section: string
+    teacherName: string
+    syllabus: SyllabusRecord
+  } | null>(null)
 
   useEffect(() => {
     if (
@@ -227,6 +248,12 @@ export function StudentPage({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <section className="institutional-card p-5 space-y-3">
             <h2 className="text-lg font-bold text-slate-900">Avance silábico y notas por curso</h2>
+            {courseSummaries.length === 0 ? (
+              <EmptyState
+                title="Sin cursos matriculados"
+                description={`No tienes asignaturas registradas en el periodo ${db.activePeriodCode}.`}
+              />
+            ) : (
             <div className="space-y-3">
               {courseSummaries.map((c) => (
                 <div key={c.sec.id} className="rounded-xl border border-slate-200 p-3.5 space-y-2">
@@ -256,10 +283,17 @@ export function StudentPage({
                 </div>
               ))}
             </div>
+            )}
           </section>
 
           <section className="institutional-card p-5 space-y-3">
             <h2 className="text-lg font-bold text-slate-900">Cronograma de actividades académicas</h2>
+            {upcomingActivities.length === 0 ? (
+              <EmptyState
+                title="Sin actividades programadas"
+                description="Aún no se han programado evaluaciones en tus cursos matriculados."
+              />
+            ) : (
             <div className="space-y-2.5 max-h-[360px] overflow-y-auto">
               {upcomingActivities.slice(0, 6).map((ev) => {
                 const sec = db.sections.find((s) => s.id === ev.sectionId)
@@ -276,6 +310,7 @@ export function StudentPage({
                 )
               })}
             </div>
+            )}
           </section>
         </div>
       </div>
@@ -290,6 +325,12 @@ export function StudentPage({
           title="Mis cursos y avance académico"
           subtitle="Consulta el avance silábico y las últimas sesiones dictadas en tus asignaturas matriculadas."
         />
+        {courseSummaries.length === 0 ? (
+          <EmptyState
+            title="Sin asignaturas matriculadas"
+            description={`No cuentas con matrícula activa en el periodo ${db.activePeriodCode}.`}
+          />
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {courseSummaries.map((c) => (
             <article key={c.sec.id} className="institutional-card p-5 space-y-4">
@@ -332,11 +373,232 @@ export function StudentPage({
             </article>
           ))}
         </div>
+        )}
+      </div>
+    )
+  }
+
+  if (activePage === 'Mi horario') {
+    const blocksByDay = WEEK_DAYS.map((dayName, dayIndex) => {
+      const items = courseSummaries
+        .flatMap((c) =>
+          (c.sec.scheduleBlocks || [])
+            .filter((b) => b.dayIndex === dayIndex)
+            .map((b) => ({
+              ...b,
+              courseName: c.sub.name,
+              code: c.sub.code,
+              section: c.sec.section,
+              teacherName: c.teacher?.shortName || 'Por asignar',
+              room: b.room || c.sec.room,
+            }))
+        )
+        .sort((a, b) => a.startHour - b.startHour)
+      return { dayName, dayIndex, items }
+    })
+    const totalBlocks = blocksByDay.reduce((sum, d) => sum + d.items.length, 0)
+
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow={`HORARIO SEMANAL · ${db.activePeriodCode}`}
+          title="Mi horario de clases"
+          subtitle="Distribución semanal de tus asignaturas matriculadas de lunes a sábado con aulas y docentes."
+        />
+
+        {courseSummaries.length === 0 || totalBlocks === 0 ? (
+          <EmptyState
+            title="Sin bloques horarios registrados"
+            description={`No existen horarios publicados para tus cursos en el periodo ${db.activePeriodCode}.`}
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {blocksByDay.map((day) => (
+              <section key={day.dayName} className="institutional-card p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <h2 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <CalendarDays size={15} className="text-unaj-700" />
+                    {day.dayName}
+                  </h2>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                    {day.items.length === 1 ? '1 bloque' : `${day.items.length} bloques`}
+                  </span>
+                </div>
+                {day.items.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">Sin clases programadas</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {day.items.map((block, idx) => (
+                      <div
+                        key={`${block.code}-${block.startHour}-${idx}`}
+                        className="rounded-xl border border-unaj-100 bg-unaj-50/40 p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-unaj-900 tabular-nums">
+                            {formatDecimalHour(block.startHour)} – {formatDecimalHour(block.startHour + block.durationHours)}
+                          </span>
+                          <span className="rounded-md bg-white border border-unaj-200 px-1.5 py-0.5 text-[10px] font-bold text-unaj-700">
+                            {block.type}
+                          </span>
+                        </div>
+                        <div className="font-bold text-sm text-slate-900 leading-snug">{block.courseName}</div>
+                        <div className="text-xs text-slate-500">
+                          {block.code} · Sec. {block.section} · {block.teacherName}
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1">
+                          <MapPin size={12} className="text-unaj-600" />
+                          {block.room}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (activePage === 'Sílabos') {
+    const approvedSyllabi = courseSummaries
+      .map((c) => {
+        const syl = db.syllabi.find((s) => s.sectionId === c.sec.id && s.status === 'Aprobado')
+        return syl ? { ...c, syllabus: syl } : null
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+
+    const handleDownloadApprovedSyllabus = (item: (typeof approvedSyllabi)[number]) => {
+      downloadInstitutionalDocument({
+        filename: `Silabo_${item.sub.code}_${db.activePeriodCode}.html`,
+        title: `Sílabo oficial — ${item.sub.name}`,
+        subtitle: `Documento curricular aprobado · Periodo ${db.activePeriodCode}`,
+        period: db.activePeriodCode,
+        author: item.teacher?.fullName || 'Docente UNAJ',
+        metadata: [
+          ['Código', item.sub.code],
+          ['Asignatura', item.sub.name],
+          ['Sección', item.sec.section],
+          ['Docente', item.teacher?.fullName || 'Por asignar'],
+        ],
+        headers: ['Sección del sílabo', 'Contenido'],
+        rows: SYLLABUS_SECTION_KEYS.map((secKey) => [
+          secKey.title,
+          item.syllabus.sections[secKey.key] || 'Sin contenido registrado',
+        ]),
+      })
+      notify(`Sílabo de ${item.sub.name} descargado correctamente.`, 'success')
+    }
+
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="DOCUMENTACIÓN CURRICULAR"
+          title="Sílabos aprobados"
+          subtitle="Consulta y descarga los sílabos oficialmente aprobados por la Dirección de Escuela de tus cursos matriculados."
+        />
+
+        {approvedSyllabi.length === 0 ? (
+          <EmptyState
+            title="Sin sílabos aprobados disponibles"
+            description="Cuando la Dirección de Escuela apruebe los sílabos de tus asignaturas matriculadas, aparecerán aquí para consulta."
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {approvedSyllabi.map((item) => (
+              <article key={item.sec.id} className="institutional-card p-5 space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 px-2 py-0.5 text-xs font-bold">
+                      {item.sub.code} · Sec. {item.sec.section}
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1.5">{item.sub.name}</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Docente: {item.teacher?.fullName || 'Por asignar'}
+                    </p>
+                  </div>
+                  <StatusBadge status="Aprobado" />
+                </div>
+
+                <p className="text-xs text-slate-600 line-clamp-3">
+                  {item.syllabus.sections.summary || item.syllabus.sections.generalData || 'Sílabo aprobado disponible para lectura completa.'}
+                </p>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <span className="text-[11px] text-slate-400">
+                    Actualizado: {item.syllabus.updatedAt || '—'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setViewingSyllabus({
+                          courseName: item.sub.name,
+                          code: item.sub.code,
+                          section: item.sec.section,
+                          teacherName: item.teacher?.fullName || 'Por asignar',
+                          syllabus: item.syllabus,
+                        })
+                      }
+                      className="rounded-xl border border-slate-200 bg-white hover:bg-unaj-50 text-slate-700 hover:text-unaj-800 px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Eye size={14} /> Ver sílabo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadApprovedSyllabus(item)}
+                      className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Download size={14} /> Descargar
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+
+        <Modal
+          open={Boolean(viewingSyllabus)}
+          onClose={() => setViewingSyllabus(null)}
+          title={viewingSyllabus ? `${viewingSyllabus.courseName} (${viewingSyllabus.code})` : 'Sílabo aprobado'}
+          kicker={`SÍLABO APROBADO · SECCIÓN ${viewingSyllabus?.section || ''}`}
+          wide
+        >
+          {viewingSyllabus && (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-unaj-50 border border-unaj-100 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-unaj-900 inline-flex items-center gap-1.5">
+                  <BookMarked size={14} /> Docente: {viewingSyllabus.teacherName}
+                </span>
+                <span className="text-slate-600">Periodo {db.activePeriodCode}</span>
+              </div>
+              <div className="space-y-3">
+                {SYLLABUS_SECTION_KEYS.map((secKey, index) => (
+                  <div key={secKey.key} className="rounded-xl border border-slate-200 p-3.5 bg-white">
+                    <div className="text-xs font-bold text-unaj-800 mb-1">
+                      {index + 1}. {secKey.title}
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-line leading-relaxed">
+                      {viewingSyllabus.syllabus.sections[secKey.key] || 'Sin detalle registrado.'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Modal>
       </div>
     )
   }
 
   const handleDownloadBoleta = () => {
+    if (backendConnected) {
+      window.open(apiClient.getStudentBoletaPdfUrl(db.activePeriodCode), '_blank', 'noopener,noreferrer')
+      notify('Descarga de boleta oficial en PDF iniciada.', 'success')
+      return
+    }
     const rows = courseSummaries.map((c) => {
       if (!c.isPublished) {
         return [
@@ -398,7 +660,7 @@ export function StudentPage({
               className="inline-flex items-center gap-2 rounded-xl bg-unaj-900 hover:bg-unaj-950 text-white px-4 py-2.5 text-xs sm:text-sm font-semibold shadow-sm transition"
             >
               <Download size={15} />
-              <span>Descargar boleta</span>
+              <span>{backendConnected ? 'Descargar boleta PDF' : 'Descargar boleta'}</span>
             </button>
           }
         />
@@ -484,6 +746,12 @@ export function StudentPage({
         </div>
 
         {/* Per-Course Detailed Grade Cards */}
+        {courseSummaries.length === 0 ? (
+          <EmptyState
+            title="Sin asignaturas matriculadas"
+            description={`No tienes cursos registrados en el periodo ${db.activePeriodCode}.`}
+          />
+        ) : (
         <div className="space-y-5">
           {courseSummaries.map((c) => {
             const evalItems = c.evals.map((ev, idx) => {
@@ -626,6 +894,7 @@ export function StudentPage({
             )
           })}
         </div>
+        )}
       </div>
     )
   }
@@ -639,6 +908,12 @@ export function StudentPage({
           subtitle="Revisa tus asistencias, tardanzas, faltas y porcentaje acumulado en cada curso."
         />
 
+        {courseSummaries.length === 0 ? (
+          <EmptyState
+            title="Sin registros de asistencia"
+            description={`No tienes asignaturas matriculadas en el periodo ${db.activePeriodCode}.`}
+          />
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {courseSummaries.map((c) => (
             <div key={c.sec.id} className="institutional-card p-5 space-y-3">
@@ -681,6 +956,7 @@ export function StudentPage({
             </div>
           ))}
         </div>
+        )}
       </div>
     )
   }
@@ -693,6 +969,12 @@ export function StudentPage({
         title="Actividades académicas programadas"
         subtitle="Prácticas, trabajos y exámenes programados por tus docentes en el periodo."
       />
+      {upcomingActivities.length === 0 ? (
+        <EmptyState
+          title="Sin actividades programadas"
+          description="Cuando tus docentes programen prácticas, trabajos o exámenes aparecerán en esta agenda."
+        />
+      ) : (
       <div className="institutional-card p-5 space-y-3">
         {upcomingActivities.map((ev) => {
           const sec = db.sections.find((s) => s.id === ev.sectionId)
@@ -720,6 +1002,7 @@ export function StudentPage({
           )
         })}
       </div>
+      )}
     </div>
   )
 }

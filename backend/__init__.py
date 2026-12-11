@@ -9,7 +9,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .extensions import db
+from .extensions import db, migrate
 from .routes import api_bp
 
 
@@ -72,6 +72,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         supports_credentials=True,
     )
     db.init_app(app)
+    migrate.init_app(app, db)
     app.register_blueprint(api_bp)
 
     @app.before_request
@@ -115,8 +116,9 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     with app.app_context():
         from . import models  # noqa: F401
-        db.create_all()
-        if not app.config.get('TESTING'):
+        if os.environ.get('SIGAD_SKIP_AUTO_CREATE') != '1':
+            db.create_all()
+        if not app.config.get('TESTING') and os.environ.get('SIGAD_SKIP_AUTO_CREATE') != '1':
             from seed import seed_database
             from .models import AcademicPeriod, Act, CourseSection, Syllabus
             seed_database(reset=False)

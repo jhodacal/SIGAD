@@ -414,4 +414,29 @@ def test_p0_5_and_p0_7_reports_notifications_and_csrf(client):
     assert csrf_res.status_code == 403
 
 
+def test_p3_student_boleta_pdf_and_lima_time_utils(client):
+    from datetime import datetime, timezone
+    from backend.time_utils import format_lima_date_es, format_lima_short_datetime_es, lima_now
+
+    c, _ = client
+
+    # Verify Spanish America/Lima time formatting (no English month names)
+    sample_dt = datetime(2026, 12, 11, 20, 30, tzinfo=timezone.utc)  # 15:30 Lima
+    assert format_lima_date_es(sample_dt) == '11 Dic, 2026'
+    assert format_lima_short_datetime_es(sample_dt) == '11 Dic, 03:30 p. m.'
+    assert str(lima_now().tzinfo) == 'America/Lima'
+
+    # Docente cannot access student boleta endpoint
+    login_as(c, 'DOC-00125', 'Docente2026!')
+    assert c.get('/api/student/boleta/pdf?period=2026-II').status_code == 403
+
+    # Student can download official PDF boleta with only published grades
+    login_as(c, 'EST-23014', 'Estudiante2026!')
+    boleta = c.get('/api/student/boleta/pdf?period=2026-II')
+    assert boleta.status_code == 200
+    assert boleta.mimetype == 'application/pdf'
+    assert boleta.data.startswith(b'%PDF-')
+
+
+
 

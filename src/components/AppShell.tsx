@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -86,6 +86,33 @@ export function AppShell({
   const [confirmPw, setConfirmPw] = useState('')
   const [pwError, setPwError] = useState('')
   const [pwSaving, setPwSaving] = useState(false)
+  const notifRef = useRef<HTMLDivElement>(null)
+  const userMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!notifOpen && !userMenuOpen) return
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (notifOpen && notifRef.current && !notifRef.current.contains(target)) {
+        setNotifOpen(false)
+      }
+      if (userMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
+        setUserMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNotifOpen(false)
+        setUserMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleMouseDown)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [notifOpen, userMenuOpen])
 
   const unreadCount = db.notifications.filter((n) => !n.read).length
   const pendingActsCount = db.acts.filter(
@@ -162,6 +189,8 @@ export function AppShell({
         items: [
           { name: 'Mi resumen', icon: LayoutDashboard },
           { name: 'Mis cursos', icon: BookOpen },
+          { name: 'Mi horario', icon: CalendarDays },
+          { name: 'Sílabos', icon: BookMarked },
           { name: 'Mis calificaciones', icon: Award },
           { name: 'Mi asistencia', icon: Users },
           { name: 'Actividades académicas', icon: ClipboardCheck },
@@ -352,9 +381,10 @@ export function AppShell({
             </span>
 
             {/* Notifications */}
-            <div className="relative">
+            <div ref={notifRef} className="relative">
               <button
                 type="button"
+                aria-expanded={notifOpen}
                 aria-label={`Notificaciones (${unreadCount} sin leer)`}
                 onClick={() => {
                   setNotifOpen((v) => !v)
@@ -379,7 +409,9 @@ export function AppShell({
                   <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50">
                     <div>
                       <div className="text-sm font-bold text-slate-900">Notificaciones</div>
-                      <div className="text-xs text-slate-500">{unreadCount} pendientes por leer</div>
+                      <div className="text-xs text-slate-500">
+                        {unreadCount === 1 ? '1 pendiente por leer' : `${unreadCount} pendientes por leer`}
+                      </div>
                     </div>
                     {unreadCount > 0 && (
                       <button
@@ -439,9 +471,10 @@ export function AppShell({
             </div>
 
             {/* User menu */}
-            <div className="relative">
+            <div ref={userMenuRef} className="relative">
               <button
                 type="button"
+                aria-expanded={userMenuOpen}
                 onClick={() => {
                   setUserMenuOpen((v) => !v)
                   setNotifOpen(false)

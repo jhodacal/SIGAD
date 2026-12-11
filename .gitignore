@@ -1,7 +1,11 @@
 node_modules/
 dist/
 instance/
+venv/
+.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 .env
+*.tsbuildinfo
+vite.config.js

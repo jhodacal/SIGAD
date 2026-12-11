@@ -34,10 +34,10 @@ const FAQS = [
   },
 ]
 
-const GUIDES = [
+const buildGuides = (activePeriodCode: string) => [
   {
     title: 'Guía rápida del docente SIGAD',
-    meta: 'Lectura 5 min · Flujo completo 2026-I',
+    meta: `Lectura 5 min · Flujo completo ${activePeriodCode}`,
     content:
       '1. Verifica tu carga horaria en Inicio y Mis cursos.\n2. Completa y envía tus sílabos.\n3. Registra cada sesión dictada con tema y avance.\n4. Toma asistencia en cada sesión.\n5. Programa prácticas, trabajos y exámenes sumando 100%.\n6. Publica calificaciones y cierra el acta oficial.',
   },
@@ -57,8 +57,9 @@ const GUIDES = [
 
 export function HelpPage() {
   const { currentTeacher, submitSupportTicket, notify, db } = useAcademic()
+  const guides = buildGuides(db.activePeriodCode)
   const [openFaq, setOpenFaq] = useState<number>(0)
-  const [guideModal, setGuideModal] = useState<(typeof GUIDES)[number] | null>(null)
+  const [guideModal, setGuideModal] = useState<(typeof guides)[number] | null>(null)
   const [ticketOpen, setTicketOpen] = useState(false)
   const [subject, setSubject] = useState('')
   const [category, setCategory] = useState('Registro de notas / actas')
@@ -142,11 +143,11 @@ export function HelpPage() {
             <h2 className="text-lg font-bold text-slate-900">Documentación de apoyo</h2>
 
             <div className="space-y-2.5">
-              {GUIDES.map((g) => (
+              {guides.map((g) => (
                 <button
                   key={g.title}
                   type="button"
-                  onClick={() => setGuideModal({ ...g, meta: g.meta.replace('2026-I', db.activePeriodCode) })}
+                  onClick={() => setGuideModal(g)}
                   className="w-full text-left rounded-xl border border-slate-200 hover:border-unaj-300 hover:bg-unaj-50/40 p-3.5 flex items-center gap-3 transition"
                 >
                   <div className="h-9 w-9 rounded-lg bg-unaj-100 text-unaj-800 flex items-center justify-center shrink-0">

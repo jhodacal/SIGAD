@@ -253,4 +253,10 @@ export const apiClient = {
       `/api/reports/preview?${qs.toString()}`
     )
   },
+
+  getStudentBoletaPdfUrl: (period: string) => {
+    const qs = new URLSearchParams()
+    if (period) qs.set('period', period)
+    return `/api/student/boleta/pdf?${qs.toString()}`
+  },
 }

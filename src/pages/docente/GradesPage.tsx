@@ -36,6 +36,7 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
   const [evalModalOpen, setEvalModalOpen] = useState(false)
   const [weightsModalOpen, setWeightsModalOpen] = useState(false)
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   // New evaluation form state
   const [evName, setEvName] = useState('')
@@ -158,26 +159,36 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
   }
 
   const handleSaveDraft = async () => {
-    if (!activeSection) return
+    if (!activeSection || saving) return
     if (hasInvalidScore) {
       notify('Todas las notas deben estar entre 0 y 20.', 'error')
       return
     }
-    await saveGrades(activeSection.id, draftScores)
+    setSaving(true)
+    try {
+      await saveGrades(activeSection.id, draftScores)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handlePublish = async () => {
-    if (!activeSection) return
+    if (!activeSection || saving) return
     if (hasInvalidScore) {
       notify('Corrige las notas fuera del rango 0–20 antes de publicar.', 'error')
       setConfirmPublishOpen(false)
       return
     }
-    const saved = await saveGrades(activeSection.id, draftScores)
-    if (saved) {
-      await publishGrades(activeSection.id)
+    setSaving(true)
+    try {
+      const saved = await saveGrades(activeSection.id, draftScores)
+      if (saved) {
+        await publishGrades(activeSection.id)
+      }
+    } finally {
+      setSaving(false)
+      setConfirmPublishOpen(false)
     }
-    setConfirmPublishOpen(false)
   }
 
   const handleCreateEvaluation = async (e: React.FormEvent) => {
@@ -296,13 +307,23 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
           {missingCount > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-center gap-2.5 text-xs font-semibold text-amber-900">
               <AlertTriangle size={16} className="text-amber-600 shrink-0" />
-              <span>Advertencia: existen {missingCount} calificaciones pendientes de registro.</span>
+              <span>
+                Advertencia:{' '}
+                {missingCount === 1
+                  ? 'existe 1 calificación pendiente de registro.'
+                  : `existen ${missingCount} calificaciones pendientes de registro.`}
+              </span>
             </div>
           )}
           {failingCount > 0 && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-center gap-2.5 text-xs font-semibold text-rose-900">
               <AlertTriangle size={16} className="text-rose-600 shrink-0" />
-              <span>Alerta académica: {failingCount} estudiante(s) presentan promedio desaprobatorio (&lt; 11).</span>
+              <span>
+                Alerta académica:{' '}
+                {failingCount === 1
+                  ? '1 estudiante presenta promedio desaprobatorio (< 11).'
+                  : `${failingCount} estudiantes presentan promedio desaprobatorio (< 11).`}
+              </span>
             </div>
           )}
         </div>
@@ -340,7 +361,7 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
 
           <div className="mt-4 flex items-center justify-between text-xs">
             <span className="text-slate-500">Estado de publicación:</span>
-            <StatusBadge status={gradeState?.published ? 'Aprobado' : 'Borrador'} />
+            <StatusBadge status={gradeState?.published ? 'Publicado' : 'Borrador'} />
           </div>
         </div>
 
@@ -426,17 +447,19 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
                                   : 'border-slate-200 bg-white focus:border-unaj-600'
                             }`}
                           />
-                          {val !== '' && (
+                          {val !== '' ? (
                             <button
                               type="button"
                               disabled={isActClosed}
                               onClick={() => handleScoreChange(student.id, ev.id, '')}
                               aria-label={`Vaciar nota de ${student.fullName} en ${ev.name}`}
                               title="Vaciar nota"
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                             >
                               <X size={14} />
                             </button>
+                          ) : (
+                            <span className="inline-block h-7 w-7 shrink-0" aria-hidden="true" />
                           )}
                         </div>
                       </td>
@@ -524,19 +547,19 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={isActClosed}
+              disabled={isActClosed || saving}
               onClick={handleSaveDraft}
               className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 px-4 py-2 text-xs sm:text-sm font-bold text-slate-700 inline-flex items-center gap-1.5"
             >
-              <Check size={15} /> Guardar notas
+              <Check size={15} /> {saving ? 'Guardando...' : 'Guardar notas'}
             </button>
             <button
               type="button"
-              disabled={isActClosed || totalWeight !== 100 || hasInvalidScore}
+              disabled={isActClosed || saving || totalWeight !== 100 || hasInvalidScore}
               onClick={() => setConfirmPublishOpen(true)}
               className="rounded-xl bg-unaj-800 hover:bg-unaj-900 disabled:opacity-50 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm"
             >
-              <Send size={15} /> Publicar resultados
+              <Send size={15} /> {saving ? 'Procesando...' : 'Publicar resultados'}
             </button>
           </div>
         </div>

@@ -27,7 +27,12 @@ from .models import (
     User,
     utc_now_iso,
 )
-from .reports_service import build_report_data, export_report_pdf, export_report_xlsx
+from .reports_service import (
+    build_report_data,
+    build_student_boleta_data,
+    export_report_pdf,
+    export_report_xlsx,
+)
 from .security import (
     get_current_user,
     hash_password,
@@ -37,6 +42,12 @@ from .security import (
     verify_password,
 )
 from .serializer import get_active_period_code, serialize_database
+from .time_utils import (
+    format_lima_date_es,
+    format_lima_short_datetime_es,
+    format_lima_timestamp,
+    lima_today_iso,
+)
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 
@@ -275,7 +286,7 @@ def request_password_recovery():
             subject=f'Solicitud de restablecimiento de contraseña ({matched_user.username})',
             category='Recuperación de contraseña',
             description=f'Solicitud registrada desde el portal de acceso para el correo {email}.',
-            created_at=datetime.now().strftime('%d %b, %I:%M %p'),
+            created_at=format_lima_short_datetime_es(),
         )
         db.session.add(ticket)
         log_audit('CREATE', 'SupportTicket', ticket.id, f'Solicitud de recuperación de contraseña para {email}', actor=matched_user)
@@ -774,7 +785,7 @@ def create_section():
         section_id=sec.id,
         period_code=period.code,
         status='Borrador',
-        updated_at=datetime.now().strftime('%Y-%m-%d'),
+        updated_at=lima_today_iso(),
         last_modified_label='Recién creado',
         sections_json=json.dumps({
             'generalData': f'{subject.name} ({subject.code}) · Sección {section_code}',
@@ -947,7 +958,7 @@ def save_syllabus(section_id: str):
             section_id=sec.id,
             period_code=sec.period.code if sec.period else '2026-I',
             status='Borrador',
-            updated_at=datetime.now().strftime('%Y-%m-%d'),
+            updated_at=lima_today_iso(),
             last_modified_label='Hoy',
             sections_json='{}',
         )
@@ -956,8 +967,8 @@ def save_syllabus(section_id: str):
     syl.sections_json = json.dumps(sections_payload, ensure_ascii=False)
     if uploaded_file_name is not None:
         syl.uploaded_file_name = uploaded_file_name
-    syl.updated_at = datetime.now().strftime('%Y-%m-%d')
-    syl.last_modified_label = datetime.now().strftime('%d %b, %I:%M %p')
+    syl.updated_at = lima_today_iso()
+    syl.last_modified_label = format_lima_short_datetime_es()
     if submit_for_review:
         syl.status = 'Pendiente de revisión'
         syl.observations = None
@@ -987,7 +998,7 @@ def review_syllabus(syllabus_id: str):
 
     syl.status = decision
     syl.observations = observations if decision == 'Observado' else None
-    syl.last_modified_label = datetime.now().strftime('%d %b, %I:%M %p')
+    syl.last_modified_label = format_lima_short_datetime_es()
 
     sec = db.session.get(CourseSection, syl.section_id)
     course_name = sec.subject.name if sec and sec.subject else syl.section_id
@@ -1104,13 +1115,13 @@ def save_attendance():
             id=f'att-{uuid.uuid4().hex[:8]}',
             section_id=sec.id,
             date=date_val,
-            saved_at=datetime.now().strftime('%d %b, %I:%M %p'),
+            saved_at=format_lima_short_datetime_es(),
             is_confirmed=is_confirmed,
         )
         db.session.add(att_ses)
         db.session.flush()
     else:
-        att_ses.saved_at = datetime.now().strftime('%d %b, %I:%M %p')
+        att_ses.saved_at = format_lima_short_datetime_es()
         att_ses.is_confirmed = is_confirmed
 
     for student_id, entry in entries.items():
@@ -1281,7 +1292,7 @@ def publish_grades(section_id: str):
         meta = SectionGradeMeta(id=f'gm-{uuid.uuid4().hex[:8]}', section_id=section_id)
         db.session.add(meta)
     meta.published = True
-    meta.published_at = datetime.now().strftime('%d %b, %Y')
+    meta.published_at = format_lima_date_es()
 
     for ev in evals:
         ev.status = 'Calificada'
@@ -1306,7 +1317,7 @@ def confirm_act(act_id: str):
     if act.status == 'Cerrada':
         return jsonify({'error': 'El acta ya se encuentra cerrada.'}), 400
     act.status = 'Lista para cierre'
-    act.generated_date = datetime.now().strftime('%d %b, %Y')
+    act.generated_date = format_lima_date_es()
     log_audit('UPDATE', 'Act', act.id, 'Conformidad previa de acta para cierre', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
@@ -1377,9 +1388,9 @@ def close_act(act_id: str):
             }), 400
 
     act.status = 'Cerrada'
-    act.generated_date = datetime.now().strftime('%d %b, %Y')
+    act.generated_date = format_lima_date_es()
     act.signed_by = user.full_name
-    act.signed_at = datetime.now().strftime('%d/%m/%Y %H:%M')
+    act.signed_at = format_lima_timestamp()
     act.verification_code = f'UNAJ-{uuid.uuid4().hex[:8].upper()}'
 
     meta = SectionGradeMeta.query.filter_by(section_id=act.section_id).first()
@@ -1456,7 +1467,7 @@ def create_support_ticket():
         subject=subject,
         category=category,
         description=description,
-        created_at=datetime.now().strftime('%d %b, %I:%M %p'),
+        created_at=format_lima_short_datetime_es(),
     )
     db.session.add(ticket)
     log_audit('CREATE', 'SupportTicket', ticket.id, f'Ticket de soporte: {subject}', actor=user)
@@ -1522,6 +1533,31 @@ def report_export():
         )
 
     content = export_report_pdf(title, headers, rows, period, user.full_name)
+    return Response(
+        content,
+        mimetype='application/pdf',
+        headers={'Content-Disposition': f'attachment; filename="{safe_name}.pdf"'},
+    )
+
+
+@api_bp.get('/student/boleta/pdf')
+@role_required('estudiante')
+def student_boleta_pdf():
+    user = get_current_user()
+    student = Student.query.filter(
+        Student.is_active.is_(True),
+        db.or_(Student.user_id == user.id, db.func.lower(Student.email) == user.email.lower()),
+    ).first()
+    if not student:
+        return jsonify({'error': 'Perfil de estudiante no encontrado.'}), 404
+
+    period = request.args.get('period') or get_active_period_code()
+    title, headers, rows = build_student_boleta_data(student, period)
+    log_audit('EXPORT', 'StudentBoleta', student.id, f'Descarga de boleta PDF del periodo {period}', actor=user)
+    db.session.commit()
+
+    safe_name = re.sub(r'[^A-Za-z0-9_-]+', '_', f'SIGAD_UNAJ_Boleta_{student.code}_{period}').strip('_') or 'SIGAD_Boleta'
+    content = export_report_pdf(title, headers, rows, period, student.full_name)
     return Response(
         content,
         mimetype='application/pdf',

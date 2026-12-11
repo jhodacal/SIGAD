@@ -708,7 +708,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
         <PageHeader
           eyebrow="PADRÓN ESTUDIANTIL"
           title="Gestión de estudiantes"
-          subtitle="Registra estudiantes ficticios de demostración para habilitar su matrícula por sección."
+          subtitle="Registra y administra el padrón de estudiantes para habilitar su matrícula por sección."
           action={
             <button
               type="button"

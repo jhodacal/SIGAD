@@ -10,7 +10,6 @@ import {
   EvaluationItem,
   Student,
   ScheduleBlock,
-  Subject,
   SyllabusSectionsData,
   TeacherProfile,
   ToastMessage,

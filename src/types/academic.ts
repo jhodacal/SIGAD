@@ -33,6 +33,8 @@ export type DirectorNavPage =
 export type StudentNavPage =
   | 'Mi resumen'
   | 'Mis cursos'
+  | 'Mi horario'
+  | 'Sílabos'
   | 'Mis calificaciones'
   | 'Mi asistencia'
   | 'Actividades académicas'

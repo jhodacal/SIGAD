@@ -1,7 +1,6 @@
 import io
 import json
 import math
-from datetime import datetime
 from xml.sax.saxutils import escape as xml_escape
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -13,6 +12,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .extensions import db
+from .time_utils import format_lima_timestamp
 from .models import (
     AcademicPeriod,
     Act,
@@ -23,6 +23,7 @@ from .models import (
     Enrollment,
     Evaluation,
     GradeRecord,
+    SectionGradeMeta,
     Student,
     Subject,
     Syllabus,
@@ -316,6 +317,85 @@ def build_report_data(
     return title, headers, rows
 
 
+def build_student_boleta_data(
+    student: Student,
+    period_code: str,
+) -> tuple[str, list[str], list[list[str | int | float]]]:
+    period = AcademicPeriod.query.filter_by(code=period_code, is_active=True).first()
+    title = f'Boleta Oficial de Calificaciones — {student.full_name} ({student.code})'
+    headers = ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado']
+    rows: list[list[str | int | float]] = []
+
+    if not period:
+        return title, headers, rows
+
+    enrollments = Enrollment.query.filter_by(student_id=student.id, is_active=True).all()
+    section_ids = [enr.section_id for enr in enrollments]
+    if not section_ids:
+        return title, headers, rows
+
+    sections = (
+        CourseSection.query.filter(
+            CourseSection.id.in_(section_ids),
+            CourseSection.period_id == period.id,
+            CourseSection.is_active.is_(True),
+        )
+        .order_by(CourseSection.id)
+        .all()
+    )
+
+    for sec in sections:
+        sub = sec.subject
+        teacher = sec.teacher
+        meta = SectionGradeMeta.query.filter_by(section_id=sec.id).first()
+        is_published = bool(meta and meta.published)
+        code_sec = f'{sub.code if sub else sec.id} · Sec. {sec.section_code}'
+        sub_name = sub.name if sub else sec.id
+        teacher_name = teacher.full_name if teacher else 'Por asignar'
+
+        if not is_published:
+            rows.append([
+                code_sec,
+                sub_name,
+                teacher_name,
+                'Pendiente de publicación por el docente',
+                '—',
+                'Pendiente',
+            ])
+            continue
+
+        evals = Evaluation.query.filter_by(section_id=sec.id, is_active=True).order_by(Evaluation.scheduled_date).all()
+        eval_ids = [ev.id for ev in evals]
+        records = (
+            GradeRecord.query.filter(
+                GradeRecord.evaluation_id.in_(eval_ids),
+                GradeRecord.student_id == student.id,
+            ).all()
+            if eval_ids
+            else []
+        )
+        score_map = {(rec.evaluation_id, student.id): rec.score for rec in records}
+
+        detail_parts = []
+        for ev in evals:
+            sc = score_map.get((ev.id, student.id))
+            sc_text = f'{sc:g}' if sc is not None and math.isfinite(sc) else '—'
+            detail_parts.append(f'{ev.activity_type} ({ev.weight}%): {sc_text}')
+
+        avg, _, status_label = _calc_student_weighted_result(student.id, evals, score_map)
+
+        rows.append([
+            code_sec,
+            sub_name,
+            teacher_name,
+            ' · '.join(detail_parts) if detail_parts else 'Sin evaluaciones',
+            f'{avg:.1f}' if avg is not None else '—',
+            status_label,
+        ])
+
+    return title, headers, rows
+
+
 def export_report_pdf(
     title: str,
     headers: list[str],
@@ -372,7 +452,7 @@ def export_report_pdf(
         )),
         Paragraph(safe_title, title_style),
         Paragraph(
-            f'Periodo académico: <b>{safe_period}</b> &nbsp;|&nbsp; Emitido por: <b>{safe_actor}</b> &nbsp;|&nbsp; Fecha: {datetime.now().strftime("%d/%m/%Y %H:%M")}',
+            f'Periodo académico: <b>{safe_period}</b> &nbsp;|&nbsp; Emitido por: <b>{safe_actor}</b> &nbsp;|&nbsp; Fecha: {format_lima_timestamp()}',
             sub_style,
         ),
     ]
@@ -433,7 +513,7 @@ def export_report_xlsx(
     ws['A1'].font = Font(name='Calibri', size=13, bold=True, color='0F3460')
     ws['A2'] = title
     ws['A2'].font = Font(name='Calibri', size=11, bold=True, color='1D68BE')
-    ws['A3'] = f'Periodo: {period_code} | Emitido por: {actor_name} | Fecha: {datetime.now().strftime("%d/%m/%Y %H:%M")}'
+    ws['A3'] = f'Periodo: {period_code} | Emitido por: {actor_name} | Fecha: {format_lima_timestamp()}'
     ws['A3'].font = Font(name='Calibri', size=9.5, italic=True, color='475569')
 
     start_row = 5

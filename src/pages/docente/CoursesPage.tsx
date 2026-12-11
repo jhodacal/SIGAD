@@ -89,7 +89,9 @@ export function CoursesPage({
           </div>
           <div>
             <div className="text-xs font-semibold text-slate-500">Cursos filtrados</div>
-            <div className="text-xl font-extrabold text-slate-900">{filtered.length} asignaturas</div>
+            <div className="text-xl font-extrabold text-slate-900">
+              {filtered.length === 1 ? '1 asignatura' : `${filtered.length} asignaturas`}
+            </div>
           </div>
         </div>
 

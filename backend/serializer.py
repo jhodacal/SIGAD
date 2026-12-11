@@ -1,7 +1,6 @@
 import json
-from datetime import datetime
-from zoneinfo import ZoneInfo
 from .extensions import db
+from .time_utils import lima_today_iso
 from .models import (
     AcademicPeriod,
     Act,
@@ -29,7 +28,7 @@ def get_active_period_code() -> str:
     explicit = next((p for p in periods if p.status == 'Activo'), None)
     if explicit:
         return explicit.code
-    today = datetime.now(ZoneInfo('America/Lima')).date().isoformat()
+    today = lima_today_iso()
     date_period = next((p for p in periods if p.start_date <= today <= p.end_date), None)
     if date_period:
         return date_period.code
