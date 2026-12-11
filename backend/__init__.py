@@ -48,7 +48,24 @@ def create_app(test_config: dict | None = None) -> Flask:
         db.create_all()
         if not app.config.get('TESTING'):
             from seed import seed_database
+            from .models import AcademicPeriod, Act, CourseSection, Syllabus
             seed_database(reset=False)
+            old_first = AcademicPeriod.query.filter_by(code='2026-I').first()
+            second = AcademicPeriod.query.filter_by(code='2026-II').first()
+            if old_first and second and second.start_date == '2027-03-15':
+                old_first.start_date, old_first.end_date, old_first.status = '2026-03-15', '2026-07-16', 'Cerrado'
+                second.start_date, second.end_date, second.status = '2026-08-17', '2026-12-18', 'Activo'
+                demo_section_ids = {'sec-prog1', 'sec-mat', 'sec-est', 'sec-met', 'sec-bd'}
+                sections = CourseSection.query.filter(CourseSection.id.in_(demo_section_ids)).all()
+                for section in sections:
+                    section.period_id = second.id
+                Syllabus.query.filter(Syllabus.section_id.in_(demo_section_ids)).update(
+                    {Syllabus.period_code: '2026-II'}, synchronize_session=False
+                )
+                Act.query.filter(Act.section_id.in_(demo_section_ids)).update(
+                    {Act.period_code: '2026-II'}, synchronize_session=False
+                )
+                db.session.commit()
 
     @app.get('/')
     @app.get('/<path:path>')

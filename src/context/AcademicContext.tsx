@@ -2,12 +2,14 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { initialDatabase } from '../data/seedData'
 import { academicService } from '../services/academicService'
 import { ApiBusinessError, ApiUnavailableError, apiClient } from '../services/apiClient'
+import { currentPeriodCode } from '../utils/dateTime'
 import {
   AcademicDatabase,
   AcademicPeriod,
   AttendanceEntry,
   EvaluationItem,
   Student,
+  ScheduleBlock,
   Subject,
   SyllabusSectionsData,
   TeacherProfile,
@@ -65,6 +67,7 @@ interface AcademicContextValue {
   switchDemoRole: (role: UserRole) => Promise<void>
   updateTeacherContact: (email: string, phone: string) => Promise<boolean>
   createPeriod: (payload: Omit<AcademicPeriod, 'id'>) => Promise<boolean>
+  createCareer: (payload: { name: string; faculty: string }) => Promise<boolean>
   activatePeriod: (id: string) => Promise<boolean>
   deletePeriod: (id: string) => Promise<boolean>
   createSubject: (payload: {
@@ -103,9 +106,11 @@ interface AcademicContextValue {
     section: string
     room: string
     scheduleText: string
+    scheduleBlocks?: ScheduleBlock[]
     maxCapacity: number
   }) => Promise<{ ok: boolean; error?: string }>
   assignTeacher: (sectionId: string, teacherId: string) => Promise<{ ok: boolean; error?: string }>
+  updateSectionSchedule: (sectionId: string, room: string, scheduleBlocks: ScheduleBlock[]) => Promise<{ ok: boolean; error?: string }>
   toggleEnrollment: (sectionId: string, studentId: string) => Promise<boolean>
   saveSyllabus: (
     sectionId: string,
@@ -207,9 +212,36 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  useEffect(() => {
+    const refreshPeriodByDate = () => {
+      setDb((prev) => {
+        const periodCode = currentPeriodCode(prev.periods, prev.activePeriodCode)
+        return periodCode === prev.activePeriodCode ? prev : { ...prev, activePeriodCode: periodCode }
+      })
+    }
+    const timer = window.setInterval(refreshPeriodByDate, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
   const syncLocal = useCallback((nextDb: AcademicDatabase) => {
     setDb(nextDb)
     academicService.saveDatabase(nextDb)
+  }, [])
+
+  const refreshAuthenticatedRole = useCallback(async () => {
+    try {
+      const session = await apiClient.checkSession()
+      const currentRole = session.db?.currentUser?.role
+      if (session.authenticated && session.db && currentRole) {
+        setDb(session.db)
+        setRole(currentRole)
+        setBackendConnected(true)
+        return currentRole
+      }
+    } catch {
+      // Leave the current state unchanged if the server cannot inspect the session.
+    }
+    return null
   }, [])
 
   const runMutation = useCallback(
@@ -226,7 +258,14 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         return true
       } catch (err) {
         if (err instanceof ApiBusinessError) {
-          notify(err.message, 'error')
+          if (err.status === 403) {
+            const actualRole = await refreshAuthenticatedRole()
+            notify(actualRole
+              ? `El servidor reconoce esta sesión como “${actualRole}”. Se sincronizó el perfil activo. ${err.message}`
+              : err.message, 'error')
+          } else {
+            notify(err.message, 'error')
+          }
           return false
         }
         if (err instanceof ApiUnavailableError && localFallback) {
@@ -240,7 +279,7 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         return false
       }
     },
-    [db, notify, syncLocal]
+    [db, notify, refreshAuthenticatedRole, syncLocal]
   )
 
   const login = useCallback(
@@ -332,6 +371,8 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         }),
         'Datos de contacto actualizados correctamente'
       ),
+    createCareer: (payload) =>
+      runMutation(() => apiClient.createCareer(payload), undefined, `Carrera ${payload.name} registrada`),
     createPeriod: (payload) =>
       runMutation(() => apiClient.createPeriod(payload), undefined, `Periodo ${payload.code} registrado`),
     activatePeriod: (id) =>
@@ -358,7 +399,8 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         return { ok: true }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Error al crear sección.'
-        notify(msg, 'error')
+        const actualRole = err instanceof ApiBusinessError && err.status === 403 ? await refreshAuthenticatedRole() : null
+        notify(actualRole ? `${msg} El servidor reconoce el perfil “${actualRole}”.` : msg, 'error')
         return { ok: false, error: msg }
       }
     },
@@ -370,7 +412,26 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
         return { ok: true }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Error al asignar carga.'
-        notify(msg, 'error')
+        const actualRole = err instanceof ApiBusinessError && err.status === 403 ? await refreshAuthenticatedRole() : null
+        notify(actualRole ? `${msg} El servidor reconoce el perfil “${actualRole}”.` : msg, 'error')
+        return { ok: false, error: msg }
+      }
+    },
+    updateSectionSchedule: async (sectionId, room, scheduleBlocks) => {
+      try {
+        const formatTime = (hours: number) => {
+          const minutes = Math.round(hours * 60)
+          return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+        }
+        const scheduleText = scheduleBlocks.map((block) => `${block.dayName} ${formatTime(block.startHour)}–${formatTime(block.startHour + block.durationHours)} · ${block.type}`).join(' / ')
+        const nextDb = await apiClient.updateSectionSchedule(sectionId, room, scheduleBlocks, scheduleText)
+        setDb(nextDb)
+        notify('Horario actualizado correctamente', 'success')
+        return { ok: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error al actualizar el horario.'
+        const actualRole = err instanceof ApiBusinessError && err.status === 403 ? await refreshAuthenticatedRole() : null
+        notify(actualRole ? `${msg} El servidor reconoce el perfil “${actualRole}”.` : msg, 'error')
         return { ok: false, error: msg }
       }
     },

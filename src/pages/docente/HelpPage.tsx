@@ -56,7 +56,7 @@ const GUIDES = [
 ]
 
 export function HelpPage() {
-  const { currentTeacher, submitSupportTicket, notify } = useAcademic()
+  const { currentTeacher, submitSupportTicket, notify, db } = useAcademic()
   const [openFaq, setOpenFaq] = useState<number>(0)
   const [guideModal, setGuideModal] = useState<(typeof GUIDES)[number] | null>(null)
   const [ticketOpen, setTicketOpen] = useState(false)
@@ -146,7 +146,7 @@ export function HelpPage() {
                 <button
                   key={g.title}
                   type="button"
-                  onClick={() => setGuideModal(g)}
+                  onClick={() => setGuideModal({ ...g, meta: g.meta.replace('2026-I', db.activePeriodCode) })}
                   className="w-full text-left rounded-xl border border-slate-200 hover:border-unaj-300 hover:bg-unaj-50/40 p-3.5 flex items-center gap-3 transition"
                 >
                   <div className="h-9 w-9 rounded-lg bg-unaj-100 text-unaj-800 flex items-center justify-center shrink-0">
@@ -208,13 +208,13 @@ export function HelpPage() {
                     filename: `${guideModal.title.toLowerCase().replace(/\s+/g, '_')}.html`,
                     title: guideModal.title,
                     subtitle: guideModal.meta,
-                    period: '2026-I',
+                    period: db.activePeriodCode,
                     author: currentTeacher.fullName,
                     metadata: [
                       ['Documento', guideModal.title],
                       ['Institución', 'Universidad Nacional de Juliaca'],
                       ['Dirigido a', 'Personal Docente'],
-                      ['Versión', '2026-I'],
+                      ['Versión', db.activePeriodCode],
                     ],
                     headers: ['Contenido del manual'],
                     rows: [[guideModal.content]],

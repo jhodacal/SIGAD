@@ -1,9 +1,12 @@
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from .models import (
     AcademicPeriod,
     Act,
     AttendanceSession,
     AuditLog,
+    Career,
     ClassSession,
     CourseSection,
     Enrollment,
@@ -20,11 +23,20 @@ from .models import (
 )
 
 
+def get_active_period_code() -> str:
+    periods = AcademicPeriod.query.filter_by(is_active=True).order_by(AcademicPeriod.code.desc()).all()
+    today = datetime.now(ZoneInfo('America/Lima')).date().isoformat()
+    date_period = next((p for p in periods if p.start_date <= today <= p.end_date), None)
+    return date_period.code if date_period else next((p.code for p in periods if p.status == 'Activo'), '2026-II')
+
+
 def serialize_database(current_user: User | None = None) -> dict:
     periods = AcademicPeriod.query.filter_by(is_active=True).order_by(AcademicPeriod.code.desc()).all()
-    active_period = next((p.code for p in periods if p.status == 'Activo'), '2026-I')
+    today = datetime.now(ZoneInfo('America/Lima')).date().isoformat()
+    active_period = get_active_period_code()
 
     subjects = Subject.query.filter_by(is_active=True).order_by(Subject.code).all()
+    careers = Career.query.filter_by(is_active=True).order_by(Career.name).all()
     teachers = Teacher.query.filter_by(is_active=True).order_by(Teacher.code).all()
     students = Student.query.filter_by(is_active=True).order_by(Student.code).all()
     sections = CourseSection.query.filter_by(is_active=True).all()
@@ -70,7 +82,12 @@ def serialize_database(current_user: User | None = None) -> dict:
                 'name': p.name,
                 'startDate': p.start_date,
                 'endDate': p.end_date,
-                'status': p.status,
+                'status': (
+                    'Activo' if p.code == active_period
+                    else 'Cerrado' if p.end_date < today
+                    else 'Planificado' if p.start_date > today
+                    else p.status
+                ),
             }
             for p in periods
         ],
@@ -90,6 +107,14 @@ def serialize_database(current_user: User | None = None) -> dict:
             }
             for s in subjects
         ],
+        'careers': sorted({
+            name.strip()
+            for name in (
+                [career.name for career in careers]
+                + [record.school for record in subjects + teachers + students]
+            )
+            if name and name.strip()
+        }, key=str.casefold),
         'teachers': [
             {
                 'id': t.id,

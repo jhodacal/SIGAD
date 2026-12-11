@@ -69,6 +69,8 @@ export const apiClient = {
 
   createPeriod: (payload: { code: string; name: string; startDate: string; endDate: string; status: string }) =>
     requestJson<AcademicDatabase>('/api/periods', { method: 'POST', body: JSON.stringify(payload) }),
+  createCareer: (payload: { name: string; faculty: string }) =>
+    requestJson<AcademicDatabase>('/api/careers', { method: 'POST', body: JSON.stringify(payload) }),
   activatePeriod: (id: string) =>
     requestJson<AcademicDatabase>(`/api/periods/${id}/activate`, { method: 'POST' }),
   deletePeriod: (id: string) =>
@@ -116,12 +118,18 @@ export const apiClient = {
     section: string
     room: string
     scheduleText: string
+    scheduleBlocks?: import('../types/academic').ScheduleBlock[]
     maxCapacity: number
   }) => requestJson<AcademicDatabase>('/api/sections', { method: 'POST', body: JSON.stringify(payload) }),
   assignTeacher: (sectionId: string, teacherId: string) =>
     requestJson<AcademicDatabase>(`/api/sections/${sectionId}/assign-teacher`, {
       method: 'PATCH',
       body: JSON.stringify({ teacherId }),
+    }),
+  updateSectionSchedule: (sectionId: string, room: string, scheduleBlocks: import('../types/academic').ScheduleBlock[], scheduleText: string) =>
+    requestJson<AcademicDatabase>(`/api/sections/${sectionId}/schedule`, {
+      method: 'PATCH',
+      body: JSON.stringify({ room, scheduleBlocks, scheduleText }),
     }),
   toggleEnrollment: (sectionId: string, studentId: string) =>
     requestJson<AcademicDatabase>(`/api/sections/${sectionId}/enroll`, {

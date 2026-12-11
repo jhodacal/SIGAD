@@ -9,6 +9,7 @@ from .models import (
     Act,
     AttendanceDetail,
     AttendanceSession,
+    Career,
     ClassSession,
     CourseSection,
     Enrollment,
@@ -33,7 +34,7 @@ from .security import (
     role_required,
     verify_password,
 )
-from .serializer import serialize_database
+from .serializer import get_active_period_code, serialize_database
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 
@@ -49,6 +50,30 @@ def _teacher_assigned_hours(teacher_id: str, period_id: str, exclude_section_id:
         if sec.subject:
             total += sec.subject.weekly_hours
     return total
+
+
+def _schedule_conflict(blocks: list[dict], period_id: str, teacher_id: str, room: str, exclude_section_id: str | None = None) -> str | None:
+    sections = CourseSection.query.filter_by(period_id=period_id, is_active=True).all()
+    for block in blocks:
+        day = int(block.get('dayIndex', -1))
+        start = float(block.get('startHour', 0))
+        end = start + float(block.get('durationHours', 0))
+        for existing in sections:
+            if exclude_section_id and existing.id == exclude_section_id:
+                continue
+            if existing.teacher_id != teacher_id and existing.room.strip().casefold() != room.strip().casefold():
+                continue
+            try:
+                existing_blocks = json.loads(existing.schedule_blocks_json or '[]')
+            except (TypeError, json.JSONDecodeError):
+                existing_blocks = []
+            for other in existing_blocks:
+                other_start = float(other.get('startHour', 0))
+                other_end = other_start + float(other.get('durationHours', 0))
+                if int(other.get('dayIndex', -2)) == day and start < other_end and other_start < end:
+                    reason = 'docente' if existing.teacher_id == teacher_id else 'aula'
+                    return f'Conflicto de horario: el {block.get("dayName", "día seleccionado")} ese bloque ya está ocupado por el mismo {reason}.'
+    return None
 
 
 @api_bp.get('/health')
@@ -137,6 +162,30 @@ def update_teacher_contact():
 
 
 # --- Admin: Periodos, Asignaturas, Docentes, Estudiantes, Matrícula ---
+@api_bp.post('/careers')
+@role_required('admin')
+def create_career():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    name = (data.get('name') or '').strip()
+    faculty = (data.get('faculty') or 'Ingenierías').strip()
+    if len(name) < 3:
+        return jsonify({'error': 'Ingresa el nombre de la carrera (mínimo 3 caracteres).'}), 400
+    existing = Career.query.filter(db.func.lower(Career.name) == name.lower()).first()
+    if existing:
+        if not existing.is_active:
+            existing.is_active = True
+            existing.faculty = faculty
+            db.session.commit()
+            return jsonify(serialize_database(user))
+        return jsonify({'error': f'La carrera {name} ya está registrada.'}), 400
+    career = Career(id=f'car-{uuid.uuid4().hex[:8]}', name=name, faculty=faculty, is_active=True)
+    db.session.add(career)
+    log_audit('CREATE', 'Career', career.id, f'Carrera profesional registrada: {name}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user)), 201
+
+
 @api_bp.post('/periods')
 @role_required('admin')
 def create_period():
@@ -389,12 +438,13 @@ def soft_delete_student(student_id: str):
 def create_section():
     user = get_current_user()
     data = request.get_json(silent=True) or {}
-    period_code = data.get('periodCode') or '2026-I'
+    period_code = data.get('periodCode') or get_active_period_code()
     subject_id = data.get('subjectId')
     teacher_id = data.get('teacherId')
     section_code = (data.get('section') or 'A').strip().upper()
     room = (data.get('room') or 'Aula 101').strip()
-    schedule_text = (data.get('scheduleText') or 'Lun · Mié 08:00 – 10:00').strip()
+    schedule_text = (data.get('scheduleText') or '').strip()
+    schedule_blocks = data.get('scheduleBlocks')
     max_capacity = int(data.get('maxCapacity') or 35)
 
     period = AcademicPeriod.query.filter_by(code=period_code, is_active=True).first()
@@ -402,6 +452,57 @@ def create_section():
     teacher = db.session.get(Teacher, teacher_id)
     if not period or not subject or not teacher:
         return jsonify({'error': 'Periodo, asignatura o docente inválido.'}), 400
+
+    if not schedule_blocks:
+        remaining_hours = subject.weekly_hours
+        schedule_blocks = []
+        for day_index in (4, 0, 2, 1, 3, 5):
+            if remaining_hours <= 0:
+                break
+            duration = min(2, remaining_hours)
+            schedule_blocks.append({
+                'dayIndex': day_index,
+                'dayName': ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][day_index],
+                'startHour': 8,
+                'durationHours': duration,
+                'room': room,
+                'type': 'Teoría',
+            })
+            remaining_hours -= duration
+    if not schedule_text:
+        schedule_text = ' / '.join(
+            f'{block.get("dayName", "")} {float(block.get("startHour", 8)):g}:00 · {float(block.get("durationHours", 0)):g} h'
+            for block in schedule_blocks
+        )
+
+    if not isinstance(schedule_blocks, list) or not schedule_blocks:
+        return jsonify({'error': 'Agrega al menos un bloque al horario semanal.'}), 400
+    try:
+        for block in schedule_blocks:
+            day = int(block.get('dayIndex', -1))
+            start = float(block.get('startHour', 0))
+            duration = float(block.get('durationHours', 0))
+            if day < 0 or day > 5 or start < 7 or start >= 22 or duration <= 0 or start + duration > 22:
+                raise ValueError
+            block['dayIndex'] = day
+            block['dayName'] = block.get('dayName') or ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][day]
+            block['startHour'] = start
+            block['durationHours'] = duration
+            block['room'] = (block.get('room') or room).strip()
+        if sum(float(block['durationHours']) for block in schedule_blocks) < subject.weekly_hours:
+            return jsonify({'error': f'El horario suma menos de las {subject.weekly_hours} horas semanales de {subject.name}.'}), 400
+        for index, block in enumerate(schedule_blocks):
+            for other in schedule_blocks[index + 1:]:
+                if int(block['dayIndex']) != int(other['dayIndex']):
+                    continue
+                start = float(block['startHour'])
+                end = start + float(block['durationHours'])
+                other_start = float(other['startHour'])
+                other_end = other_start + float(other['durationHours'])
+                if start < other_end and other_start < end:
+                    return jsonify({'error': f'Hay dos bloques que se cruzan el {block["dayName"]}.'}), 400
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return jsonify({'error': 'Revisa los días y horas del horario. Debe estar entre 07:00 y 22:00.'}), 400
 
     current_hours = _teacher_assigned_hours(teacher.id, period.id)
     if current_hours + subject.weekly_hours > teacher.max_weekly_hours:
@@ -411,6 +512,10 @@ def create_section():
                 f'y sumar {subject.weekly_hours}h ({subject.name}) excedería su tope de {teacher.max_weekly_hours}h semanales.'
             )
         }), 400
+
+    conflict = _schedule_conflict(schedule_blocks, period.id, teacher.id, room)
+    if conflict:
+        return jsonify({'error': conflict}), 400
 
     if CourseSection.query.filter_by(period_id=period.id, subject_id=subject.id, section_code=section_code, is_active=True).first():
         return jsonify({'error': f'Ya existe la sección {section_code} de {subject.name} en {period.code}.'}), 400
@@ -423,9 +528,7 @@ def create_section():
         section_code=section_code,
         room=room,
         schedule_text=schedule_text,
-        schedule_blocks_json=json.dumps([
-            {'dayIndex': 4, 'dayName': 'Viernes', 'startHour': 8, 'durationHours': 2, 'room': room, 'type': 'Teoría'}
-        ]),
+        schedule_blocks_json=json.dumps(schedule_blocks, ensure_ascii=False),
         max_capacity=max_capacity,
         status='En curso',
         color='blue',
@@ -486,6 +589,53 @@ def assign_teacher_to_section(section_id: str):
         f'Reasignación de carga: {sec.subject.name if sec.subject else sec.id} Sec.{sec.section_code} de {old_teacher} a {teacher.short_name}',
         actor=user,
     )
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+@api_bp.patch('/sections/<section_id>/schedule')
+@role_required('admin', 'director')
+def update_section_schedule(section_id: str):
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    sec = db.session.get(CourseSection, section_id)
+    blocks = data.get('scheduleBlocks')
+    room = (data.get('room') or (sec.room if sec else '')).strip()
+    if not sec or not sec.is_active:
+        return jsonify({'error': 'Sección no encontrada.'}), 404
+    if not isinstance(blocks, list) or not blocks:
+        return jsonify({'error': 'Agrega al menos un bloque de horario.'}), 400
+    try:
+        for block in blocks:
+            day = int(block.get('dayIndex', -1))
+            start = float(block.get('startHour', 0))
+            duration = float(block.get('durationHours', 0))
+            if day < 0 or day > 5 or start < 7 or start >= 22 or duration <= 0 or start + duration > 22:
+                raise ValueError
+            block['dayName'] = block.get('dayName') or ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][day]
+            block['room'] = room
+            for other in blocks:
+                if other is block or int(other.get('dayIndex', -2)) != day:
+                    continue
+                other_start = float(other.get('startHour', 0))
+                other_end = other_start + float(other.get('durationHours', 0))
+                if start < other_end and other_start < start + duration:
+                    return jsonify({'error': f'Hay dos bloques que se cruzan el {block["dayName"]}.'}), 400
+        required = sec.subject.weekly_hours if sec.subject else 0
+        if sum(float(block['durationHours']) for block in blocks) < required:
+            return jsonify({'error': f'El horario debe cubrir al menos {required} horas semanales.'}), 400
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return jsonify({'error': 'Revisa los días y horas del horario. Usa bloques entre 07:00 y 22:00.'}), 400
+
+    conflict = _schedule_conflict(blocks, sec.period_id, sec.teacher_id, room, exclude_section_id=sec.id)
+    if conflict:
+        return jsonify({'error': conflict}), 400
+    sec.room = room
+    sec.schedule_blocks_json = json.dumps(blocks, ensure_ascii=False)
+    sec.schedule_text = (data.get('scheduleText') or '').strip() or ' / '.join(
+        f'{block["dayName"]} {block["startHour"]:g}:00 · {block["durationHours"]:g} h' for block in blocks
+    )
+    log_audit('UPDATE', 'CourseSection', sec.id, f'Horario actualizado de {sec.subject.name if sec.subject else sec.id}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user))
 
@@ -950,7 +1100,7 @@ def create_support_ticket():
 @login_required
 def report_preview():
     report_type = request.args.get('type', 'avance_silabico')
-    period = request.args.get('period', '2026-I')
+    period = request.args.get('period') or get_active_period_code()
     section_id = request.args.get('sectionId', '')
     school = request.args.get('school', '')
     date_from = request.args.get('dateFrom', '')
@@ -966,7 +1116,7 @@ def report_export():
     user = get_current_user()
     report_type = request.args.get('type', 'avance_silabico')
     fmt = request.args.get('format', 'pdf').lower()
-    period = request.args.get('period', '2026-I')
+    period = request.args.get('period') or get_active_period_code()
     section_id = request.args.get('sectionId', '')
     school = request.args.get('school', '')
     date_from = request.args.get('dateFrom', '')

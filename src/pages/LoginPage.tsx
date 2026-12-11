@@ -15,7 +15,7 @@ import { DEMO_ACCOUNTS, useAcademic } from '../context/AcademicContext'
 import { UserRole } from '../types/academic'
 
 export function LoginPage() {
-  const { login, notify } = useAcademic()
+  const { login, notify, db } = useAcademic()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
@@ -69,7 +69,7 @@ export function LoginPage() {
         <div className="relative z-10 max-w-xl my-auto py-8">
           <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/15 px-3.5 py-1.5 text-xs font-semibold tracking-wide text-sky-200 mb-6">
             <Sparkles size={14} />
-            PORTAL ACADÉMICO · PERIODO 2026-I
+            PORTAL ACADÉMICO · PERIODO {db.activePeriodCode}
           </div>
           <h1 className="text-4xl xl:text-5xl font-extrabold leading-[1.12] tracking-tight">
             Gestión académica docente clara, ágil y <span className="text-sky-300">centralizada.</span>
@@ -81,7 +81,7 @@ export function LoginPage() {
 
           <div className="mt-10 grid grid-cols-3 gap-4 border-t border-white/15 pt-7">
             <div>
-              <div className="text-xl font-extrabold text-white">2026-I</div>
+              <div className="text-xl font-extrabold text-white">{db.activePeriodCode}</div>
               <div className="text-xs text-sky-200/80 mt-0.5">Periodo académico activo</div>
             </div>
             <div>

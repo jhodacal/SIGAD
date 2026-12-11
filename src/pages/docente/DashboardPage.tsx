@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -23,6 +24,7 @@ import {
   calculateSyllabusProgress,
   calculateTeacherWeeklyHours,
 } from '../../utils/calculations'
+import { formatLimaDate, greetingForDate } from '../../utils/dateTime'
 
 export function DashboardPage({
   onNavigate,
@@ -32,6 +34,15 @@ export function DashboardPage({
   onSelectCourse: (sectionId: string, target?: DocenteNavPage) => void
 }) {
   const { db, currentTeacher } = useAcademic()
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const periodEnd = db.periods.find((period) => period.code === db.activePeriodCode)?.endDate
+  const periodEndLabel = periodEnd
+    ? new Intl.DateTimeFormat('es-PE', { day: 'numeric', month: 'short', timeZone: 'America/Lima' }).format(new Date(`${periodEnd}T12:00:00`))
+    : 'fecha por confirmar'
 
   const activeSections = db.sections.filter(
     (s) => s.teacherId === currentTeacher.id && s.periodCode === db.activePeriodCode
@@ -132,7 +143,7 @@ export function DashboardPage({
       icon: BellRing,
       tone: 'bg-indigo-100 text-indigo-700',
       title: 'Alerta de fecha próxima',
-      detail: 'Cierre de actas finales del periodo 2026-I · 18 dic',
+      detail: `Cierre de actas finales del periodo ${db.activePeriodCode} · ${periodEndLabel}`,
       due: 'PRÓXIMO',
       page: 'Actas' as DocenteNavPage,
     },
@@ -152,8 +163,9 @@ export function DashboardPage({
               <CalendarDays size={13} />
               PERIODO ACADÉMICO {db.activePeriodCode}
             </div>
+            <div className="mb-2 text-xs font-medium capitalize text-sky-100/80">{formatLimaDate(now)}</div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Buenos días, {currentTeacher.shortName}
+              {greetingForDate(now)}, {currentTeacher.shortName}
             </h1>
             <p className="text-sm text-sky-100/85 mt-1">
               {currentTeacher.school} · Facultad de {currentTeacher.faculty} · Universidad Nacional de Juliaca
@@ -346,7 +358,7 @@ export function DashboardPage({
 
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2 text-xs text-slate-500">
             <AlertTriangle size={14} className="text-amber-500 shrink-0" />
-            <span>Revisa los plazos del calendario académico 2026-I.</span>
+            <span>Revisa los plazos del calendario académico {db.activePeriodCode}.</span>
           </div>
         </section>
       </div>

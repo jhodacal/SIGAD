@@ -39,6 +39,15 @@ class AcademicPeriod(db.Model):
     )
 
 
+class Career(db.Model):
+    __tablename__ = 'careers'
+
+    id = db.Column(db.String(36), primary_key=True)
+    name = db.Column(db.String(140), unique=True, nullable=False)
+    faculty = db.Column(db.String(120), nullable=False, default='Ingenierías')
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+
 class Subject(db.Model):
     __tablename__ = 'subjects'
 
