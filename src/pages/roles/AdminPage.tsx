@@ -24,6 +24,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
   const {
     db,
     createPeriod,
+    createCareer,
     activatePeriod,
     deletePeriod,
     createSubject,
@@ -36,6 +37,14 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
     toggleEnrollment,
   } = useAcademic()
 
+  const careerOptions = Array.from(new Set([
+    ...(db.careers ?? []),
+    ...db.subjects.map((item) => item.school),
+    ...db.teachers.map((item) => item.school),
+    ...db.students.map((item) => item.school),
+  ].map((name) => name?.trim()).filter((name): name is string => Boolean(name))))
+    .sort((a, b) => a.localeCompare(b, 'es'))
+
   // Period form
   const [periodModal, setPeriodModal] = useState(false)
   const [pCode, setPCode] = useState('')
@@ -43,6 +52,8 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
   const [pStart, setPStart] = useState('2027-03-15')
   const [pEnd, setPEnd] = useState('2027-07-16')
   const [pStatus, setPStatus] = useState<'Planificado' | 'Activo' | 'Cerrado'>('Planificado')
+  const [careerName, setCareerName] = useState('')
+  const [careerFaculty, setCareerFaculty] = useState('Ingenierías')
 
   // Subject form
   const [subModal, setSubModal] = useState(false)
@@ -86,6 +97,26 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
 
   if (activePage === 'Reportes') {
     return <ReportsPage />
+  }
+
+  if (activePage === 'Carreras profesionales') {
+    return (
+      <div className="space-y-6">
+        <PageHeader eyebrow="CATÁLOGO ACADÉMICO" title="Carreras profesionales" subtitle="Registra las escuelas profesionales que se usarán al crear asignaturas, docentes y estudiantes." />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <form onSubmit={async (e) => { e.preventDefault(); const ok = await createCareer({ name: careerName.trim(), faculty: careerFaculty.trim() }); if (ok) setCareerName('') }} className="institutional-card p-5 space-y-4">
+            <div><div className="text-[11px] font-bold uppercase tracking-wider text-unaj-600">NUEVA CARRERA</div><h2 className="mt-1 text-base font-bold text-slate-900">Agregar al catálogo</h2></div>
+            <label className="block text-xs font-bold text-slate-700">Nombre de la carrera<input required minLength={3} maxLength={140} value={careerName} onChange={(e) => setCareerName(e.target.value)} placeholder="Ej. Ingeniería Ambiental" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" /></label>
+            <label className="block text-xs font-bold text-slate-700">Facultad<input required value={careerFaculty} onChange={(e) => setCareerFaculty(e.target.value)} placeholder="Ej. Ingenierías" className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" /></label>
+            <button type="submit" className="rounded-xl bg-unaj-800 hover:bg-unaj-900 px-4 py-2.5 text-xs font-bold text-white inline-flex items-center gap-2"><Plus size={15}/> Registrar carrera</button>
+          </form>
+          <div className="institutional-card p-5 lg:col-span-2 space-y-3">
+            <div className="flex items-center justify-between"><div><div className="text-[11px] font-bold uppercase tracking-wider text-unaj-600">ESCUELAS PROFESIONALES</div><h2 className="mt-1 text-base font-bold text-slate-900">Carreras registradas</h2></div><span className="rounded-full bg-unaj-50 px-2.5 py-1 text-xs font-bold text-unaj-800">{careerOptions.length}</span></div>
+            {careerOptions.length ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{careerOptions.map((career) => <div key={career} className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-unaj-50 text-unaj-700"><GraduationCap size={18}/></span><div><b className="text-sm text-slate-800">{career}</b><p className="mt-1 text-xs text-slate-500">{db.subjects.filter((s) => s.school === career).length} asignaturas · {db.teachers.filter((t) => t.school === career).length} docentes</p></div></div></div>)}</div> : <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center"><GraduationCap className="mx-auto text-slate-400" size={28}/><p className="mt-2 text-sm font-semibold text-slate-700">Aún no hay carreras registradas</p><p className="mt-1 text-xs text-slate-500">Agrega una carrera para usarla en asignaturas, docentes y estudiantes.</p></div>}
+          </div>
+        </div>
+      </div>
+    )
   }
 
   if (activePage === 'Resumen institucional') {
@@ -286,6 +317,14 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
         />
 
         <div className="institutional-card p-5 overflow-x-auto">
+          {db.subjects.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center">
+              <BookOpen className="mx-auto text-slate-400" size={30} />
+              <p className="mt-3 text-sm font-semibold text-slate-700">Aún no hay asignaturas en el catálogo</p>
+              <p className="mt-1 text-xs text-slate-500">Registra una asignatura para que aparezca en la lista y pueda asignarse a un docente.</p>
+              <button type="button" onClick={() => setSubModal(true)} className="mt-4 rounded-xl bg-unaj-800 px-4 py-2 text-xs font-bold text-white hover:bg-unaj-900">Registrar asignatura</button>
+            </div>
+          ) : (
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
@@ -321,6 +360,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               ))}
             </tbody>
           </table>
+          )}
         </div>
 
         <Modal open={subModal} onClose={() => setSubModal(false)} title="Registrar asignatura">
@@ -369,8 +409,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               <label className="col-span-1 text-xs font-bold text-slate-700">
                 Escuela
                 <select value={sSchool} onChange={(e) => setSSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-2 py-2 text-xs bg-white">
-                  <option>Ingeniería de Sistemas</option>
-                  <option>Ingeniería Industrial</option>
+                  {careerOptions.map((career) => <option key={career}>{career}</option>)}
                 </select>
               </label>
             </div>
@@ -508,8 +547,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               <label className="text-xs font-bold text-slate-700">
                 Escuela
                 <select value={tSchool} onChange={(e) => setTSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-2 py-2 text-xs bg-white">
-                  <option>Ingeniería de Sistemas</option>
-                  <option>Ingeniería Industrial</option>
+                  {careerOptions.map((career) => <option key={career}>{career}</option>)}
                 </select>
               </label>
             </div>
@@ -631,8 +669,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             <label className="block text-xs font-bold text-slate-700">
               Escuela profesional
               <select value={stSchool} onChange={(e) => setStSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
-                <option>Ingeniería de Sistemas</option>
-                <option>Ingeniería Industrial</option>
+                {careerOptions.map((career) => <option key={career}>{career}</option>)}
               </select>
             </label>
             <div className="flex justify-end gap-2 pt-2">

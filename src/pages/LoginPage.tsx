@@ -42,7 +42,7 @@ export function LoginPage() {
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   const [recoveryEmail, setRecoveryEmail] = useState('')
 
-  const activePeriod = db.periods.find((p) => p.status === 'Activo')?.name || '2026-I'
+  const activePeriod = db.periods.find((p) => p.status === 'Activo')?.name || db.activePeriodCode || '2026-I'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

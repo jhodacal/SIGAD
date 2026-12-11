@@ -1,7 +1,8 @@
 import React from 'react'
+import { useAcademic } from '../context/AcademicContext'
 
 export function PageHeader({
-  eyebrow = 'SIGAD UNAJ · PERIODO 2026-I',
+  eyebrow,
   title,
   subtitle,
   action,
@@ -11,10 +12,11 @@ export function PageHeader({
   subtitle?: string
   action?: React.ReactNode
 }) {
+  const { db } = useAcademic()
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between mb-6">
       <div>
-        <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-unaj-600 mb-1">{eyebrow}</div>
+        <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-unaj-600 mb-1">{eyebrow || `SIGAD UNAJ · PERIODO ${db.activePeriodCode}`}</div>
         <h1 className="text-2xl sm:text-[26px] font-bold text-slate-900 tracking-tight">{title}</h1>
         {subtitle && <p className="text-sm text-slate-600 mt-1 max-w-2xl">{subtitle}</p>}
       </div>

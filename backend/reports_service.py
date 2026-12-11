@@ -70,7 +70,7 @@ def _calc_student_weighted_average(student_id: str, evals: list[Evaluation], gra
 
 def build_report_data(
     report_type: str,
-    period_code: str = '2026-I',
+    period_code: str = '2026-II',
     section_id: str = '',
     school: str = '',
     date_from: str = '',

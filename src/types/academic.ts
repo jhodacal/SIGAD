@@ -16,6 +16,7 @@ export type DocenteNavPage =
 export type AdminNavPage =
   | 'Resumen institucional'
   | 'Periodos académicos'
+  | 'Carreras profesionales'
   | 'Asignaturas'
   | 'Docentes'
   | 'Estudiantes'
@@ -91,7 +92,7 @@ export interface Student {
 export interface ScheduleBlock {
   dayIndex: number // 0 = Lunes .. 5 = Sábado
   dayName: string
-  startHour: number // e.g. 8 = 08:00
+  startHour: number // decimal hour; 8.5 = 08:30
   durationHours: number
   room: string
   type: 'Teoría' | 'Práctica' | 'Laboratorio'
@@ -252,6 +253,7 @@ export interface ToastMessage {
 export interface AcademicDatabase {
   activePeriodCode: string
   periods: AcademicPeriod[]
+  careers: string[]
   subjects: Subject[]
   teachers: TeacherProfile[]
   students: Student[]

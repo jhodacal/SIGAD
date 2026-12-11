@@ -1,15 +1,16 @@
 import { AcademicDatabase } from '../types/academic'
 
 export const initialDatabase: AcademicDatabase = {
-  activePeriodCode: '2026-I',
+  activePeriodCode: '2026-II',
+  careers: ['Ingeniería de Sistemas', 'Ingeniería Industrial'],
   periods: [
     {
       id: 'per-2026-1',
       code: '2026-I',
       name: 'Semestre Académico 2026-I',
-      startDate: '2026-08-17',
-      endDate: '2026-12-18',
-      status: 'Activo',
+      startDate: '2026-03-15',
+      endDate: '2026-07-16',
+      status: 'Cerrado',
     },
     {
       id: 'per-2025-2',
@@ -23,9 +24,9 @@ export const initialDatabase: AcademicDatabase = {
       id: 'per-2026-2',
       code: '2026-II',
       name: 'Semestre Académico 2026-II',
-      startDate: '2027-03-15',
-      endDate: '2027-07-16',
-      status: 'Planificado',
+      startDate: '2026-08-17',
+      endDate: '2026-12-18',
+      status: 'Activo',
     },
   ],
   subjects: [
@@ -253,7 +254,7 @@ export const initialDatabase: AcademicDatabase = {
   sections: [
     {
       id: 'sec-prog1',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       subjectId: 'sub-prog1',
       teacherId: 'doc-1',
       section: 'A',
@@ -271,7 +272,7 @@ export const initialDatabase: AcademicDatabase = {
     },
     {
       id: 'sec-mat',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       subjectId: 'sub-mat',
       teacherId: 'doc-1',
       section: 'B',
@@ -290,7 +291,7 @@ export const initialDatabase: AcademicDatabase = {
     },
     {
       id: 'sec-est',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       subjectId: 'sub-est',
       teacherId: 'doc-1',
       section: 'A',
@@ -308,7 +309,7 @@ export const initialDatabase: AcademicDatabase = {
     },
     {
       id: 'sec-met',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       subjectId: 'sub-met',
       teacherId: 'doc-1',
       section: 'A',
@@ -326,7 +327,7 @@ export const initialDatabase: AcademicDatabase = {
     },
     {
       id: 'sec-bd',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       subjectId: 'sub-bd',
       teacherId: 'doc-2',
       section: 'A',
@@ -365,11 +366,11 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'syl-prog1',
       sectionId: 'sec-prog1',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       status: 'Aprobado',
       updatedAt: '2026-11-12',
       lastModifiedLabel: '12 nov, 09:42 a. m.',
-      uploadedFileName: 'Silabo_IS301_ProgramacionI_2026-I.pdf',
+      uploadedFileName: 'Silabo_IS301_ProgramacionI_2026-II.pdf',
       sections: {
         generalData: 'Asignatura: Programación I (IS-301) · Escuela: Ingeniería de Sistemas · Semestre III · 4 créditos · 6 horas semanales.',
         summary: 'Curso teórico-práctico orientado a desarrollar el pensamiento lógico-computacional mediante el diseño de algoritmos y programación estructurada.',
@@ -385,11 +386,11 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'syl-mat',
       sectionId: 'sec-mat',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       status: 'Pendiente de revisión',
       updatedAt: '2026-11-10',
       lastModifiedLabel: '10 nov, 04:15 p. m.',
-      uploadedFileName: 'Silabo_IM202_MatematicaAplicada_2026-I.pdf',
+      uploadedFileName: 'Silabo_IM202_MatematicaAplicada_2026-II.pdf',
       sections: {
         generalData: 'Asignatura: Matemática Aplicada (IM-202) · Escuela: Ingeniería de Sistemas · Semestre II · 4 créditos.',
         summary: 'Desarrolla modelos matemáticos basados en álgebra lineal, cálculo diferencial de varias variables y ecuaciones diferenciales.',
@@ -405,7 +406,7 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'syl-est',
       sectionId: 'sec-est',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       status: 'Observado',
       updatedAt: '2026-11-15',
       lastModifiedLabel: '15 nov, 11:20 a. m.',
@@ -425,7 +426,7 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'syl-met',
       sectionId: 'sec-met',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       status: 'Borrador',
       updatedAt: '2026-11-05',
       lastModifiedLabel: '05 nov, 02:08 p. m.',
@@ -444,7 +445,7 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'syl-bd',
       sectionId: 'sec-bd',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       status: 'Aprobado',
       updatedAt: '2026-11-08',
       lastModifiedLabel: '08 nov, 10:15 a. m.',
@@ -687,21 +688,21 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'act-prog1',
       sectionId: 'sec-prog1',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       generatedDate: '—',
       status: 'Pendiente de revisión',
     },
     {
       id: 'act-mat',
       sectionId: 'sec-mat',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       generatedDate: '15 nov, 2026',
       status: 'Lista para cierre',
     },
     {
       id: 'act-est',
       sectionId: 'sec-est',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       generatedDate: '14 nov, 2026',
       status: 'Observada',
       observationNote: 'Falta confirmar el examen rezagado de la Unidad II antes del cierre oficial.',
@@ -709,7 +710,7 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'act-met',
       sectionId: 'sec-met',
-      periodCode: '2026-I',
+      periodCode: '2026-II',
       generatedDate: '15 nov, 2026',
       status: 'Lista para cierre',
     },
@@ -718,7 +719,7 @@ export const initialDatabase: AcademicDatabase = {
     {
       id: 'not-1',
       text: 'Tiene un acta pendiente de revisión',
-      detail: 'Programación I · Sección A · Periodo 2026-I',
+      detail: 'Programación I · Sección A · Periodo 2026-II',
       time: 'Hace 20 min',
       kind: 'warning',
       read: false,

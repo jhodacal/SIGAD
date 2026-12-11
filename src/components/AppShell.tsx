@@ -137,6 +137,7 @@ export function AppShell({
           items: [
             { name: 'Resumen institucional', icon: LayoutDashboard },
             { name: 'Periodos académicos', icon: CalendarDays },
+            { name: 'Carreras profesionales', icon: GraduationCap },
             { name: 'Asignaturas', icon: Layers },
             { name: 'Docentes', icon: GraduationCap },
             { name: 'Estudiantes', icon: Users },

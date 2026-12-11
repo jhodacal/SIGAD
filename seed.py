@@ -8,6 +8,7 @@ from backend.models import (
     AttendanceDetail,
     AttendanceSession,
     AuditLog,
+    Career,
     ClassSession,
     CourseSection,
     Enrollment,
@@ -30,6 +31,7 @@ def seed_database(reset: bool = False) -> None:
         db.drop_all()
         db.create_all()
     elif User.query.first() is not None:
+        ensure_career_catalog()
         return
 
     # 1. Usuarios con contraseñas cifradas (hash pbkdf2:sha256)
@@ -85,11 +87,17 @@ def seed_database(reset: bool = False) -> None:
 
     # 2. Periodos académicos
     periods = [
-        AcademicPeriod(id='per-2026-1', code='2026-I', name='Semestre Académico 2026-I', start_date='2026-08-17', end_date='2026-12-18', status='Activo'),
+        AcademicPeriod(id='per-2026-1', code='2026-I', name='Semestre Académico 2026-I', start_date='2026-03-15', end_date='2026-07-16', status='Cerrado'),
         AcademicPeriod(id='per-2025-2', code='2025-II', name='Semestre Académico 2025-II', start_date='2025-09-01', end_date='2025-12-26', status='Cerrado'),
-        AcademicPeriod(id='per-2026-2', code='2026-II', name='Semestre Académico 2026-II', start_date='2027-03-15', end_date='2027-07-16', status='Planificado'),
+        AcademicPeriod(id='per-2026-2', code='2026-II', name='Semestre Académico 2026-II', start_date='2026-08-17', end_date='2026-12-18', status='Activo'),
     ]
     db.session.add_all(periods)
+
+    # 2. Carreras profesionales
+    db.session.add_all([
+        Career(id='car-sistemas', name='Ingeniería de Sistemas', faculty='Ingenierías'),
+        Career(id='car-industrial', name='Ingeniería Industrial', faculty='Ingenierías'),
+    ])
 
     # 3. Asignaturas
     subjects = [
@@ -150,7 +158,7 @@ def seed_database(reset: bool = False) -> None:
     # 6. Secciones y horarios
     sections_data = [
         CourseSection(
-            id='sec-prog1', period_id='per-2026-1', subject_id='sub-prog1', teacher_id='doc-1', section_code='A',
+            id='sec-prog1', period_id='per-2026-2', subject_id='sub-prog1', teacher_id='doc-1', section_code='A',
             room='Lab. 204', schedule_text='Lun · Mié 08:00 – 11:00',
             schedule_blocks_json=json.dumps([
                 {'dayIndex': 0, 'dayName': 'Lunes', 'startHour': 8, 'durationHours': 3, 'room': 'Lab. 204', 'type': 'Teoría'},
@@ -159,7 +167,7 @@ def seed_database(reset: bool = False) -> None:
             max_capacity=35, status='En curso', color='blue', total_planned_sessions=16,
         ),
         CourseSection(
-            id='sec-mat', period_id='per-2026-1', subject_id='sub-mat', teacher_id='doc-1', section_code='B',
+            id='sec-mat', period_id='per-2026-2', subject_id='sub-mat', teacher_id='doc-1', section_code='B',
             room='Aula 302', schedule_text='Mar 10:00 – 13:00 · Jue 10:00 – 12:00',
             schedule_blocks_json=json.dumps([
                 {'dayIndex': 1, 'dayName': 'Martes', 'startHour': 10, 'durationHours': 3, 'room': 'Aula 302', 'type': 'Teoría'},
@@ -169,7 +177,7 @@ def seed_database(reset: bool = False) -> None:
             reprogrammed_note='Matemática Aplicada (Sec. B) se trasladó al Aula 302 por mantenimiento del Pabellón B. Vigente desde esta semana.',
         ),
         CourseSection(
-            id='sec-est', period_id='per-2026-1', subject_id='sub-est', teacher_id='doc-1', section_code='A',
+            id='sec-est', period_id='per-2026-2', subject_id='sub-est', teacher_id='doc-1', section_code='A',
             room='Aula 108', schedule_text='Lun · Vie 14:00 – 16:00',
             schedule_blocks_json=json.dumps([
                 {'dayIndex': 0, 'dayName': 'Lunes', 'startHour': 14, 'durationHours': 2, 'room': 'Aula 108', 'type': 'Teoría'},
@@ -178,7 +186,7 @@ def seed_database(reset: bool = False) -> None:
             max_capacity=40, status='En curso', color='teal', total_planned_sessions=16,
         ),
         CourseSection(
-            id='sec-met', period_id='per-2026-1', subject_id='sub-met', teacher_id='doc-1', section_code='A',
+            id='sec-met', period_id='per-2026-2', subject_id='sub-met', teacher_id='doc-1', section_code='A',
             room='Aula 211', schedule_text='Mié 16:00 – 18:00 · Sáb 09:00 – 11:00',
             schedule_blocks_json=json.dumps([
                 {'dayIndex': 2, 'dayName': 'Miércoles', 'startHour': 16, 'durationHours': 2, 'room': 'Aula 211', 'type': 'Teoría'},
@@ -187,7 +195,7 @@ def seed_database(reset: bool = False) -> None:
             max_capacity=35, status='En curso', color='sky', total_planned_sessions=16,
         ),
         CourseSection(
-            id='sec-bd', period_id='per-2026-1', subject_id='sub-bd', teacher_id='doc-2', section_code='A',
+            id='sec-bd', period_id='per-2026-2', subject_id='sub-bd', teacher_id='doc-2', section_code='A',
             room='Lab. 206', schedule_text='Mar · Jue 15:00 – 18:00',
             schedule_blocks_json=json.dumps([
                 {'dayIndex': 1, 'dayName': 'Martes', 'startHour': 15, 'durationHours': 3, 'room': 'Lab. 206', 'type': 'Teoría'},
@@ -224,9 +232,9 @@ def seed_database(reset: bool = False) -> None:
     # 8. Sílabos
     db.session.add_all([
         Syllabus(
-            id='syl-prog1', section_id='sec-prog1', period_code='2026-I', status='Aprobado',
+            id='syl-prog1', section_id='sec-prog1', period_code='2026-II', status='Aprobado',
             updated_at='2026-11-12', last_modified_label='12 nov, 09:42 a. m.',
-            uploaded_file_name='Silabo_IS301_ProgramacionI_2026-I.pdf',
+            uploaded_file_name='Silabo_IS301_ProgramacionI_2026-II.pdf',
             sections_json=json.dumps({
                 'generalData': 'Asignatura: Programación I (IS-301) · Escuela: Ingeniería de Sistemas · Semestre III · 4 créditos · 6 horas semanales.',
                 'summary': 'Curso teórico-práctico orientado a desarrollar el pensamiento lógico-computacional mediante el diseño de algoritmos y programación estructurada.',
@@ -240,9 +248,9 @@ def seed_database(reset: bool = False) -> None:
             }, ensure_ascii=False),
         ),
         Syllabus(
-            id='syl-mat', section_id='sec-mat', period_code='2026-I', status='Pendiente de revisión',
+            id='syl-mat', section_id='sec-mat', period_code='2026-II', status='Pendiente de revisión',
             updated_at='2026-11-10', last_modified_label='10 nov, 04:15 p. m.',
-            uploaded_file_name='Silabo_IM202_MatematicaAplicada_2026-I.pdf',
+            uploaded_file_name='Silabo_IM202_MatematicaAplicada_2026-II.pdf',
             sections_json=json.dumps({
                 'generalData': 'Asignatura: Matemática Aplicada (IM-202) · Escuela: Ingeniería de Sistemas · Semestre II · 4 créditos.',
                 'summary': 'Desarrolla modelos matemáticos basados en álgebra lineal, cálculo diferencial de varias variables y ecuaciones diferenciales.',
@@ -256,7 +264,7 @@ def seed_database(reset: bool = False) -> None:
             }, ensure_ascii=False),
         ),
         Syllabus(
-            id='syl-est', section_id='sec-est', period_code='2026-I', status='Observado',
+            id='syl-est', section_id='sec-est', period_code='2026-II', status='Observado',
             updated_at='2026-11-15', last_modified_label='15 nov, 11:20 a. m.',
             observations='Dirección de Escuela: Se requiere detallar los instrumentos de evaluación formativa en "Sistema de evaluación" y completar la bibliografía reciente.',
             sections_json=json.dumps({
@@ -272,7 +280,7 @@ def seed_database(reset: bool = False) -> None:
             }, ensure_ascii=False),
         ),
         Syllabus(
-            id='syl-met', section_id='sec-met', period_code='2026-I', status='Borrador',
+            id='syl-met', section_id='sec-met', period_code='2026-II', status='Borrador',
             updated_at='2026-11-05', last_modified_label='05 nov, 02:08 p. m.',
             sections_json=json.dumps({
                 'generalData': 'Asignatura: Metodología de la Investigación (IN-201) · Escuela: Ingeniería Industrial · Semestre II · 3 créditos.',
@@ -282,7 +290,7 @@ def seed_database(reset: bool = False) -> None:
             }, ensure_ascii=False),
         ),
         Syllabus(
-            id='syl-bd', section_id='sec-bd', period_code='2026-I', status='Aprobado',
+            id='syl-bd', section_id='sec-bd', period_code='2026-II', status='Aprobado',
             updated_at='2026-11-08', last_modified_label='08 nov, 10:15 a. m.',
             sections_json=json.dumps({
                 'generalData': 'Asignatura: Base de Datos I (IS-502) · Escuela: Ingeniería de Sistemas · Semestre V.',
@@ -397,15 +405,15 @@ def seed_database(reset: bool = False) -> None:
 
     # 12. Actas
     db.session.add_all([
-        Act(id='act-prog1', section_id='sec-prog1', period_code='2026-I', generated_date='—', status='Pendiente de revisión'),
-        Act(id='act-mat', section_id='sec-mat', period_code='2026-I', generated_date='15 nov, 2026', status='Lista para cierre'),
-        Act(id='act-est', section_id='sec-est', period_code='2026-I', generated_date='14 nov, 2026', status='Observada', observation_note='Falta confirmar el examen rezagado de la Unidad II antes del cierre oficial.'),
-        Act(id='act-met', section_id='sec-met', period_code='2026-I', generated_date='15 nov, 2026', status='Lista para cierre'),
+        Act(id='act-prog1', section_id='sec-prog1', period_code='2026-II', generated_date='—', status='Pendiente de revisión'),
+        Act(id='act-mat', section_id='sec-mat', period_code='2026-II', generated_date='15 nov, 2026', status='Lista para cierre'),
+        Act(id='act-est', section_id='sec-est', period_code='2026-II', generated_date='14 nov, 2026', status='Observada', observation_note='Falta confirmar el examen rezagado de la Unidad II antes del cierre oficial.'),
+        Act(id='act-met', section_id='sec-met', period_code='2026-II', generated_date='15 nov, 2026', status='Lista para cierre'),
     ])
 
     # 13. Notificaciones
     db.session.add_all([
-        Notification(id='not-1', user_role='docente', text='Tiene un acta pendiente de revisión', detail='Programación I · Sección A · Periodo 2026-I', time_label='Hace 20 min', kind='warning', read=False, target_page='Actas'),
+        Notification(id='not-1', user_role='docente', text='Tiene un acta pendiente de revisión', detail='Programación I · Sección A · Periodo 2026-II', time_label='Hace 20 min', kind='warning', read=False, target_page='Actas'),
         Notification(id='not-2', user_role='docente', text='Debe registrar la sesión de Programación I', detail='Sesión 12 · Unidad III pendiente de registro', time_label='Hace 2 h', kind='info', read=False, target_page='Sesiones de clase'),
         Notification(id='not-3', user_role='docente', text='El plazo para ingresar notas vence mañana', detail='Matemática Aplicada · Evaluación 3', time_label='Ayer', kind='warning', read=False, target_page='Evaluaciones y notas'),
         Notification(id='not-4', user_role='docente', text='Su sílabo fue observado', detail='Estadística General · Revisar comentarios de Dirección', time_label='Ayer', kind='error', read=False, target_page='Sílabos'),
@@ -415,12 +423,38 @@ def seed_database(reset: bool = False) -> None:
     # 14. Bitácora inicial
     db.session.add(AuditLog(
         id='aud-seed-1', user_id='usr-adm-1', actor_name='Ing. Sofía Condori Apaza', actor_role='admin',
-        action='SEED', entity_type='System', entity_id='2026-I',
-        detail='Inicialización del periodo académico 2026-I con carga docente, matrícula y sílabos base.',
+        action='SEED', entity_type='System', entity_id='2026-II',
+        detail='Inicialización del periodo académico 2026-II con carga docente, matrícula y sílabos base.',
         created_at=utc_now_iso(),
     ))
 
     db.session.commit()
+
+
+def ensure_career_catalog() -> None:
+    """Backfill the career catalog from existing academic records."""
+    schools: dict[str, tuple[str, str]] = {}
+    for model in (Subject, Teacher, Student):
+        for record in model.query.filter_by(is_active=True).all():
+            name = (record.school or '').strip()
+            if name:
+                faculty = (getattr(record, 'faculty', '') or 'Ingenierías').strip()
+                schools.setdefault(name.casefold(), (name, faculty))
+
+    existing = {career.name.strip().casefold() for career in Career.query.all()}
+    added = False
+    for key, (name, faculty) in schools.items():
+        if key in existing:
+            continue
+        db.session.add(Career(
+            id=f'car-{uuid.uuid4().hex[:12]}',
+            name=name,
+            faculty=faculty,
+            is_active=True,
+        ))
+        added = True
+    if added:
+        db.session.commit()
 
 
 if __name__ == '__main__':

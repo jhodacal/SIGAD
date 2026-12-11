@@ -1,4 +1,5 @@
 import { initialDatabase } from '../data/seedData'
+import { currentPeriodCode } from '../utils/dateTime'
 import { AcademicDatabase, UserRole } from '../types/academic'
 
 const DB_STORAGE_KEY = 'sigad_unaj_db_v2'
@@ -19,14 +20,22 @@ export const academicService = {
   async loadDatabase(): Promise<AcademicDatabase> {
     try {
       const raw = window.localStorage.getItem(DB_STORAGE_KEY)
-      if (!raw) return structuredClone(initialDatabase)
+      if (!raw) {
+        const fresh = structuredClone(initialDatabase)
+        fresh.activePeriodCode = currentPeriodCode(fresh.periods, fresh.activePeriodCode)
+        return fresh
+      }
       const parsed = JSON.parse(raw) as AcademicDatabase
       if (!parsed || !Array.isArray(parsed.sections) || !Array.isArray(parsed.teachers)) {
         return structuredClone(initialDatabase)
       }
-      return parsed
+      const normalized = { ...structuredClone(initialDatabase), ...parsed, careers: parsed.careers || initialDatabase.careers }
+      normalized.activePeriodCode = currentPeriodCode(normalized.periods, normalized.activePeriodCode)
+      return normalized
     } catch {
-      return structuredClone(initialDatabase)
+      const fresh = structuredClone(initialDatabase)
+      fresh.activePeriodCode = currentPeriodCode(fresh.periods, fresh.activePeriodCode)
+      return fresh
     }
   },
 
