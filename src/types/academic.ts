@@ -137,6 +137,7 @@ export interface SyllabusRecord {
   updatedAt: string
   lastModifiedLabel: string
   uploadedFileName?: string
+  hasUploadedFile?: boolean
   observations?: string
   sections: SyllabusSectionsData
 }

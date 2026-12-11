@@ -370,6 +370,10 @@ def seed_database(reset: bool = False) -> None:
         Evaluation(id='ev-met-2', section_id='sec-met', name='Evaluación 2 · Marco Teórico', activity_type='Trabajo', unit='Unidad II', scheduled_date='2026-11-04', weight=25, status='Calificada'),
         Evaluation(id='ev-met-3', section_id='sec-met', name='Evaluación 3 · Matriz Metodológica', activity_type='Práctica', unit='Unidad III', scheduled_date='2026-11-25', weight=25, status='Calificada'),
         Evaluation(id='ev-met-4', section_id='sec-met', name='Sustentación Final', activity_type='Examen', unit='Unidad IV', scheduled_date='2026-12-12', weight=25, status='Calificada'),
+        Evaluation(id='ev-bd-1', section_id='sec-bd', name='Evaluación 1 · Modelado ER', activity_type='Práctica', unit='Unidad I', scheduled_date='2026-10-12', weight=25, status='Programada'),
+        Evaluation(id='ev-bd-2', section_id='sec-bd', name='Evaluación 2 · Normalización y SQL', activity_type='Trabajo', unit='Unidad II', scheduled_date='2026-11-08', weight=25, status='Programada'),
+        Evaluation(id='ev-bd-3', section_id='sec-bd', name='Evaluación 3 · Consultas Avanzadas', activity_type='Práctica', unit='Unidad III', scheduled_date='2026-11-28', weight=20, status='Programada'),
+        Evaluation(id='ev-bd-4', section_id='sec-bd', name='Examen Final', activity_type='Examen', unit='Unidad IV', scheduled_date='2026-12-15', weight=30, status='Programada'),
     ]
     db.session.add_all(evals)
     db.session.flush()
@@ -379,6 +383,7 @@ def seed_database(reset: bool = False) -> None:
         SectionGradeMeta(id='gm-mat', section_id='sec-mat', published=True, published_at='14 nov, 2026'),
         SectionGradeMeta(id='gm-est', section_id='sec-est', published=False),
         SectionGradeMeta(id='gm-met', section_id='sec-met', published=True, published_at='15 nov, 2026'),
+        SectionGradeMeta(id='gm-bd', section_id='sec-bd', published=False),
     ])
 
     seed_scores = {
@@ -409,6 +414,7 @@ def seed_database(reset: bool = False) -> None:
         Act(id='act-mat', section_id='sec-mat', period_code='2026-II', generated_date='15 nov, 2026', status='Lista para cierre'),
         Act(id='act-est', section_id='sec-est', period_code='2026-II', generated_date='14 nov, 2026', status='Observada', observation_note='Falta confirmar el examen rezagado de la Unidad II antes del cierre oficial.'),
         Act(id='act-met', section_id='sec-met', period_code='2026-II', generated_date='15 nov, 2026', status='Lista para cierre'),
+        Act(id='act-bd', section_id='sec-bd', period_code='2026-II', generated_date='—', status='Pendiente de revisión'),
     ])
 
     # 13. Notificaciones

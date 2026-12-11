@@ -3,7 +3,12 @@ import { CalendarClock, Clock3, Download, List, MapPin, Smartphone, Table, X } f
 import { PageHeader } from '../../components/PageHeader'
 import { useAcademic } from '../../context/AcademicContext'
 import { CourseColor } from '../../types/academic'
+import { formatHourDecimal } from '../../utils/dateTime'
 import { downloadInstitutionalDocument } from '../../utils/exporters'
+
+const START_HOUR = 7
+const END_HOUR = 22
+const HOUR_HEIGHT = 54
 
 const COURSE_COLORS: Record<CourseColor, string> = {
   blue: 'bg-unaj-100 border-unaj-300 text-unaj-950',
@@ -30,7 +35,7 @@ export function SchedulePage() {
 
   const reprogrammed = activeSections.find((s) => s.reprogrammedNote)
   const days = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
-  const hours = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+  const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i)
 
   const allBlocks = activeSections.flatMap((sec) => {
     const sub = db.subjects.find((item) => item.id === sec.subjectId)
@@ -47,7 +52,10 @@ export function SchedulePage() {
 
   const handleDownloadSchedule = () => {
     if (backendConnected) {
-      window.open(`/api/reports/export?type=horario&format=pdf&period=${encodeURIComponent(db.activePeriodCode)}`, '_blank')
+      window.open(
+        `/api/reports/export?type=horario&format=pdf&period=${encodeURIComponent(db.activePeriodCode)}&teacherId=${encodeURIComponent(currentTeacher.id)}`,
+        '_blank'
+      )
       notify('Descargando horario docente en PDF')
       return
     }
@@ -66,7 +74,7 @@ export function SchedulePage() {
       headers: ['Día', 'Horario', 'Código', 'Asignatura', 'Sección', 'Aula'],
       rows: allBlocks.map((b) => [
         b.dayName,
-        `${String(b.startHour).padStart(2, '0')}:00 – ${String(b.startHour + b.durationHours).padStart(2, '0')}:00`,
+        `${formatHourDecimal(b.startHour)} – ${formatHourDecimal(b.startHour + b.durationHours)}`,
         b.code,
         b.courseName,
         b.section,
@@ -166,43 +174,67 @@ export function SchedulePage() {
               ))}
             </div>
 
-            <div className="divide-y divide-slate-100">
-              {hours.map((hour) => (
-                <div key={hour} className="grid grid-cols-[72px_repeat(6,1fr)] min-h-[54px]">
-                  <div className="text-xs font-semibold text-slate-400 pr-3 py-2 text-right">
-                    {String(hour).padStart(2, '0')}:00
+            <div className="grid grid-cols-[72px_repeat(6,1fr)]">
+              {/* Time axis */}
+              <div className="divide-y divide-slate-100">
+                {hours.map((hour) => (
+                  <div
+                    key={hour}
+                    style={{ height: `${HOUR_HEIGHT}px` }}
+                    className="text-xs font-semibold text-slate-400 pr-3 pt-1.5 text-right"
+                  >
+                    {formatHourDecimal(hour)}
                   </div>
-                  {days.map((dayName, dayIdx) => {
-                    const starting = allBlocks.filter((b) => b.dayIndex === dayIdx && b.startHour === hour)
-                    return (
-                      <div key={`${dayName}-${hour}`} className="relative border-l border-slate-100 p-1">
-                        {starting.map((b) => (
-                          <div
-                            key={`${b.sectionId}-${b.startHour}`}
-                            style={{ height: `${b.durationHours * 54 - 8}px` }}
-                            className={`relative z-10 rounded-xl border p-2.5 shadow-xs flex flex-col justify-between ${
-                              COURSE_COLORS[b.color]
-                            }`}
-                          >
-                            <div>
-                              <div className="text-[10px] font-bold opacity-80">
-                                {String(b.startHour).padStart(2, '0')}:00 –{' '}
-                                {String(b.startHour + b.durationHours).padStart(2, '0')}:00
-                              </div>
-                              <div className="text-xs font-extrabold leading-snug mt-0.5 line-clamp-2">
-                                {b.courseName}
-                              </div>
+                ))}
+              </div>
+
+              {/* Proportional Day Columns (07:00–22:00, supports :30 and late blocks) */}
+              {days.map((dayName, dayIdx) => {
+                const dayBlocks = allBlocks.filter((b) => b.dayIndex === dayIdx)
+                return (
+                  <div
+                    key={dayName}
+                    style={{ height: `${hours.length * HOUR_HEIGHT}px` }}
+                    className="relative border-l border-slate-100"
+                  >
+                    {hours.map((hour) => (
+                      <div
+                        key={hour}
+                        style={{ height: `${HOUR_HEIGHT}px` }}
+                        className="border-b border-slate-100/90"
+                      />
+                    ))}
+
+                    {dayBlocks.map((b, idx) => {
+                      const clampedStart = Math.max(START_HOUR, Math.min(END_HOUR - 0.5, b.startHour))
+                      const end = Math.min(END_HOUR, b.startHour + Math.max(0.5, b.durationHours))
+                      const topPx = (clampedStart - START_HOUR) * HOUR_HEIGHT + 2
+                      const heightPx = Math.max(36, (end - clampedStart) * HOUR_HEIGHT - 4)
+                      return (
+                        <div
+                          key={`${b.sectionId}-${b.startHour}-${idx}`}
+                          style={{ top: `${topPx}px`, height: `${heightPx}px` }}
+                          className={`absolute left-1 right-1 z-10 rounded-xl border p-2 shadow-xs flex flex-col justify-between overflow-hidden ${
+                            COURSE_COLORS[b.color]
+                          }`}
+                        >
+                          <div>
+                            <div className="text-[10px] font-bold opacity-80">
+                              {formatHourDecimal(b.startHour)} – {formatHourDecimal(b.startHour + b.durationHours)}
                             </div>
-                            <div className="text-[11px] font-semibold opacity-90">
-                              {b.room} · Sec. {b.section}
+                            <div className="text-xs font-extrabold leading-snug mt-0.5 line-clamp-2">
+                              {b.courseName}
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    )
-                  })}
-                </div>
-              ))}
+                          <div className="text-[10px] font-semibold opacity-90 truncate">
+                            {b.room} · Sec. {b.section}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })}
             </div>
           </div>
         </div>
@@ -232,7 +264,7 @@ export function SchedulePage() {
               </div>
               <div className="inline-flex items-center gap-1.5 rounded-xl bg-unaj-50 border border-unaj-100 px-3 py-1.5 text-xs font-bold text-unaj-900 self-start sm:self-center">
                 <Clock3 size={14} />
-                {String(b.startHour).padStart(2, '0')}:00 – {String(b.startHour + b.durationHours).padStart(2, '0')}:00
+                {formatHourDecimal(b.startHour)} – {formatHourDecimal(b.startHour + b.durationHours)}
               </div>
             </div>
           ))}
@@ -256,7 +288,7 @@ export function SchedulePage() {
                   dayBlocks.map((b) => (
                     <div key={`${b.sectionId}-${b.startHour}`} className={`rounded-xl border p-3 ${COURSE_COLORS[b.color]}`}>
                       <div className="text-[11px] font-bold">
-                        {String(b.startHour).padStart(2, '0')}:00 – {String(b.startHour + b.durationHours).padStart(2, '0')}:00
+                        {formatHourDecimal(b.startHour)} – {formatHourDecimal(b.startHour + b.durationHours)}
                       </div>
                       <div className="text-sm font-bold mt-0.5">{b.courseName}</div>
                       <div className="text-xs mt-1 flex items-center gap-2 opacity-90">

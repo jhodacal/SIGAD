@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   BookMarked,
@@ -22,8 +22,10 @@ import { CourseSection, DocenteNavPage } from '../../types/academic'
 import { calculateSectionSessionProgress, calculateTeacherWeeklyHours } from '../../utils/calculations'
 
 export function CoursesPage({
+  initialSectionId,
   onManageNavigate,
 }: {
+  initialSectionId?: string
   onManageNavigate: (sectionId: string, page: DocenteNavPage) => void
 }) {
   const { db, currentTeacher } = useAcademic()
@@ -32,7 +34,16 @@ export function CoursesPage({
   const [schoolFilter, setSchoolFilter] = useState('Todas las escuelas')
   const [statusFilter, setStatusFilter] = useState('Todos')
   const [view, setView] = useState<'cards' | 'table'>('cards')
-  const [selectedSection, setSelectedSection] = useState<CourseSection | null>(null)
+  const [selectedSection, setSelectedSection] = useState<CourseSection | null>(() =>
+    initialSectionId ? db.sections.find((s) => s.id === initialSectionId) || null : null
+  )
+
+  useEffect(() => {
+    if (initialSectionId) {
+      const target = db.sections.find((s) => s.id === initialSectionId)
+      if (target) setSelectedSection(target)
+    }
+  }, [initialSectionId, db.sections])
 
   const teacherSections = useMemo(
     () => db.sections.filter((s) => s.teacherId === currentTeacher.id),

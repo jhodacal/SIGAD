@@ -1,4 +1,4 @@
-import { AcademicDatabase } from '../types/academic'
+import { AcademicDatabase, EvaluationItem } from '../types/academic'
 
 export class ApiUnavailableError extends Error {
   constructor(message = 'Servidor Flask no disponible') {
@@ -233,6 +233,97 @@ export const apiClient = {
   submitSupportTicket: (payload: { subject: string; category: string; description: string }) =>
     requestJson<AcademicDatabase>('/api/support', { method: 'POST', body: JSON.stringify(payload) }),
 
+  getSyncVersion: () =>
+    requestJson<{ version: string; gradeUpdatedAt: string }>('/api/sync/version'),
+
+  updateSession: (
+    sessionId: string,
+    payload: {
+      date?: string
+      unit?: string
+      topic?: string
+      activities?: string
+      strategy?: string
+      evidence?: string
+      progressPercent?: number
+      observations?: string
+    }
+  ) =>
+    requestJson<AcademicDatabase>(`/api/sessions/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSession: (sessionId: string) =>
+    requestJson<AcademicDatabase>(`/api/sessions/${sessionId}`, { method: 'DELETE' }),
+
+  updateEvaluation: (
+    evalId: string,
+    payload: {
+      name?: string
+      type?: EvaluationItem['type']
+      unit?: string
+      scheduledDate?: string
+      weight?: number
+    }
+  ) =>
+    requestJson<AcademicDatabase>(`/api/evaluations/${evalId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteEvaluation: (evalId: string) =>
+    requestJson<AcademicDatabase>(`/api/evaluations/${evalId}`, { method: 'DELETE' }),
+
+  uploadSyllabusFile: async (sectionId: string, file: File): Promise<AcademicDatabase> => {
+    const form = new FormData()
+    form.append('file', file)
+    const response = await fetch(`/api/syllabi/${encodeURIComponent(sectionId)}/upload`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new ApiBusinessError(payload?.error || `Error HTTP ${response.status}`, response.status)
+    }
+    return payload as AcademicDatabase
+  },
+
+  updateSubject: (
+    subjectId: string,
+    payload: { name?: string; school?: string; semester?: string; credits?: number; weeklyHours?: number }
+  ) =>
+    requestJson<AcademicDatabase>(`/api/subjects/${subjectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  updateTeacher: (
+    teacherId: string,
+    payload: {
+      fullName?: string
+      email?: string
+      school?: string
+      category?: string
+      laborCondition?: string
+      academicDegree?: string
+      specialty?: string
+      maxWeeklyHours?: number
+    }
+  ) =>
+    requestJson<AcademicDatabase>(`/api/teachers/${teacherId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  updateStudent: (
+    studentId: string,
+    payload: { fullName?: string; email?: string; school?: string; semester?: string }
+  ) =>
+    requestJson<AcademicDatabase>(`/api/students/${studentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteCareer: (careerName: string) =>
+    requestJson<AcademicDatabase>(`/api/careers/${encodeURIComponent(careerName)}`, { method: 'DELETE' }),
+
   getReportPreview: (params: {
     type: string
     period: string
@@ -240,6 +331,7 @@ export const apiClient = {
     school?: string
     dateFrom?: string
     dateTo?: string
+    teacherId?: string
   }) => {
     const qs = new URLSearchParams()
     qs.set('type', params.type)
@@ -248,6 +340,7 @@ export const apiClient = {
     if (params.school) qs.set('school', params.school)
     if (params.dateFrom) qs.set('dateFrom', params.dateFrom)
     if (params.dateTo) qs.set('dateTo', params.dateTo)
+    if (params.teacherId) qs.set('teacherId', params.teacherId)
     return requestJson<{ title: string; headers: string[]; rows: (string | number)[][] }>(
       `/api/reports/preview?${qs.toString()}`
     )

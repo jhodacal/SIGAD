@@ -78,10 +78,13 @@ function SigadRouter() {
             )}
             {activePage === 'Mi perfil' && <ProfilePage />}
             {activePage === 'Mis cursos' && (
-              <CoursesPage onManageNavigate={handleSelectCourseAndNavigate} />
+              <CoursesPage
+                initialSectionId={preselectedSectionId}
+                onManageNavigate={handleSelectCourseAndNavigate}
+              />
             )}
             {activePage === 'Mi horario' && <SchedulePage />}
-            {activePage === 'Sílabos' && <SyllabiPage />}
+            {activePage === 'Sílabos' && <SyllabiPage initialSectionId={preselectedSectionId} />}
             {activePage === 'Sesiones de clase' && (
               <SessionsPage initialSectionId={preselectedSectionId} />
             )}
@@ -91,7 +94,7 @@ function SigadRouter() {
             {activePage === 'Evaluaciones y notas' && (
               <GradesPage initialSectionId={preselectedSectionId} />
             )}
-            {activePage === 'Actas' && <ActsPage />}
+            {activePage === 'Actas' && <ActsPage initialSectionId={preselectedSectionId} />}
             {activePage === 'Reportes' && <ReportsPage />}
             {activePage === 'Ayuda' && <HelpPage />}
           </>

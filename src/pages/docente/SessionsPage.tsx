@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   CalendarDays,
@@ -7,30 +7,42 @@ import {
   ClipboardCheck,
   Clock3,
   Eye,
+  Pencil,
   Plus,
+  Trash2,
 } from 'lucide-react'
 import { EmptyState } from '../../components/EmptyState'
-import { Modal } from '../../components/Modal'
+import { ConfirmDialog, Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusBadge } from '../../components/StatusBadge'
 import { useAcademic } from '../../context/AcademicContext'
 import { ClassSession } from '../../types/academic'
 import { formatShortDate } from '../../utils/calculations'
+import { getLimaIsoDate } from '../../utils/dateTime'
 
 export function SessionsPage({ initialSectionId }: { initialSectionId?: string }) {
-  const { db, currentTeacher, createSession } = useAcademic()
+  const { db, currentTeacher, createSession, updateSession, deleteSession } = useAcademic()
   const teacherSections = useMemo(
     () => db.sections.filter((s) => s.teacherId === currentTeacher.id && s.periodCode === db.activePeriodCode),
     [db.sections, currentTeacher.id, db.activePeriodCode]
   )
 
-  const [filterSection, setFilterSection] = useState<string>('ALL')
+  const [filterSection, setFilterSection] = useState<string>(initialSectionId || 'ALL')
   const [modalOpen, setModalOpen] = useState(false)
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ClassSession | null>(null)
   const [detailSession, setDetailSession] = useState<ClassSession | null>(null)
 
   const [sectionId, setSectionId] = useState(initialSectionId || teacherSections[0]?.id || '')
-  const [date, setDate] = useState('2026-11-16')
+  const [date, setDate] = useState(() => getLimaIsoDate())
+
+  useEffect(() => {
+    if (initialSectionId) {
+      setFilterSection(initialSectionId)
+      setSectionId(initialSectionId)
+    }
+  }, [initialSectionId])
   const [unit, setUnit] = useState('Unidad III · Desarrollo temático')
   const [topic, setTopic] = useState('')
   const [activities, setActivities] = useState('')
@@ -60,25 +72,65 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
 
   const selectedSecObj = teacherSections.find((s) => s.id === (sectionId || teacherSections[0]?.id))
 
+  const openCreateModal = () => {
+    setEditingSessionId(null)
+    setSectionId(filterSection !== 'ALL' ? filterSection : teacherSections[0]?.id || '')
+    setDate(getLimaIsoDate())
+    setUnit('Unidad III · Desarrollo temático')
+    setTopic('')
+    setActivities('')
+    setStrategy('Aprendizaje basado en problemas')
+    setEvidence('')
+    setProgressPercent(72)
+    setObservations('')
+    setModalOpen(true)
+  }
+
+  const openEditModal = (ses: ClassSession) => {
+    setEditingSessionId(ses.id)
+    setSectionId(ses.sectionId)
+    setDate(ses.date)
+    setUnit(ses.unit)
+    setTopic(ses.topic)
+    setActivities(ses.activities)
+    setStrategy(ses.strategy)
+    setEvidence(ses.evidence)
+    setProgressPercent(ses.progressPercent)
+    setObservations(ses.observations)
+    setModalOpen(true)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const targetId = sectionId || teacherSections[0]?.id
     if (!targetId) return
     setSaving(true)
-    const ok = await createSession({
-      sectionId: targetId,
-      date,
-      unit,
-      topic,
-      activities,
-      strategy,
-      evidence,
-      progressPercent,
-      observations,
-    })
+    const ok = editingSessionId
+      ? await updateSession(editingSessionId, {
+          date,
+          unit,
+          topic,
+          activities,
+          strategy,
+          evidence,
+          progressPercent,
+          observations,
+        })
+      : await createSession({
+          sectionId: targetId,
+          date,
+          unit,
+          topic,
+          activities,
+          strategy,
+          evidence,
+          progressPercent,
+          observations,
+        })
     setSaving(false)
     if (ok) {
       setModalOpen(false)
+      setEditingSessionId(null)
       setTopic('')
       setActivities('')
       setEvidence('')
@@ -94,10 +146,7 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
         action={
           <button
             type="button"
-            onClick={() => {
-              setSectionId(filterSection !== 'ALL' ? filterSection : teacherSections[0]?.id || '')
-              setModalOpen(true)
-            }}
+            onClick={openCreateModal}
             className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-2 shadow-sm"
           >
             <Plus size={16} /> Registrar sesión
@@ -129,9 +178,9 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
           color="amber"
         />
         <StatCard
-          label="Avance del curso"
+          label="Avance de sesiones dictadas"
           value={`${courseProgress}%`}
-          note="Ejecución respecto al sílabo"
+          note={`${recordedCount} de ${plannedTotal} sesiones ejecutadas`}
           icon={Activity}
           color="indigo"
           progress={courseProgress}
@@ -213,14 +262,32 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
                           <StatusBadge status={ses.status} />
                         </td>
                         <td className="py-3 px-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setDetailSession(ses)}
-                            aria-label={`Ver sesión ${ses.sessionNumber}`}
-                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-                          >
-                            <Eye size={15} />
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setDetailSession(ses)}
+                              aria-label={`Ver sesión ${ses.sessionNumber}`}
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                            >
+                              <Eye size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(ses)}
+                              aria-label={`Editar sesión ${ses.sessionNumber}`}
+                              className="rounded-lg border border-slate-200 p-1.5 text-unaj-700 hover:bg-unaj-50"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(ses)}
+                              aria-label={`Eliminar sesión ${ses.sessionNumber}`}
+                              className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     )
@@ -247,13 +314,29 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
                     </div>
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-xs font-bold text-unaj-700">Avance: {ses.progressPercent}%</span>
-                      <button
-                        type="button"
-                        onClick={() => setDetailSession(ses)}
-                        className="text-xs font-bold text-unaj-800 underline"
-                      >
-                        Ver detalle
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDetailSession(ses)}
+                          className="text-xs font-bold text-unaj-800 underline"
+                        >
+                          Ver
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(ses)}
+                          className="text-xs font-bold text-slate-700 underline"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(ses)}
+                          className="text-xs font-bold text-rose-600 underline"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )
@@ -263,11 +346,14 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
         )}
       </div>
 
-      {/* Create Session Modal */}
+      {/* Create / Edit Session Modal */}
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Registrar sesión de clase"
+        onClose={() => {
+          setModalOpen(false)
+          setEditingSessionId(null)
+        }}
+        title={editingSessionId ? 'Editar sesión de clase' : 'Registrar sesión de clase'}
         kicker="AVANCE SILÁBICO"
         wide
       >
@@ -467,6 +553,21 @@ export function SessionsPage({ initialSectionId }: { initialSectionId?: string }
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Eliminar sesión #${deleteTarget?.sessionNumber ?? ''}`}
+        message={`¿Deseas dar de baja lógica a la sesión "${deleteTarget?.topic || ''}"?`}
+        confirmLabel="Sí, eliminar"
+        danger
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return
+          const id = deleteTarget.id
+          setDeleteTarget(null)
+          await deleteSession(id)
+        }}
+      />
     </div>
   )
 }

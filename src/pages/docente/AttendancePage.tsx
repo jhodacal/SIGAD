@@ -18,9 +18,19 @@ import { StatusBadge } from '../../components/StatusBadge'
 import { useAcademic } from '../../context/AcademicContext'
 import { AttendanceEntry, AttendanceStatus } from '../../types/academic'
 import { calculateStudentAttendanceSummary, formatShortDate } from '../../utils/calculations'
+import { APP_TIME_ZONE, getLimaIsoDate } from '../../utils/dateTime'
 import { downloadCsvReport } from '../../utils/exporters'
 
 const STATUS_OPTIONS: AttendanceStatus[] = ['Presente', 'Tardanza', 'Falta', 'Justificado']
+
+function getCurrentLimaTimeLabel(): string {
+  return new Intl.DateTimeFormat('es-PE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: APP_TIME_ZONE,
+  }).format(new Date())
+}
 
 export function AttendancePage({ initialSectionId }: { initialSectionId?: string }) {
   const { db, currentTeacher, saveAttendance, backendConnected, notify } = useAcademic()
@@ -31,10 +41,14 @@ export function AttendancePage({ initialSectionId }: { initialSectionId?: string
   )
 
   const [sectionId, setSectionId] = useState(initialSectionId || teacherSections[0]?.id || '')
-  const [date, setDate] = useState('2026-11-16')
+  const [date, setDate] = useState(() => getLimaIsoDate())
   const [draftEntries, setDraftEntries] = useState<Record<string, AttendanceEntry>>({})
   const [historyOpen, setHistoryOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (initialSectionId) setSectionId(initialSectionId)
+  }, [initialSectionId])
 
   const activeSection = teacherSections.find((s) => s.id === sectionId) || teacherSections[0]
   const activeSubject = db.subjects.find((s) => s.id === activeSection?.subjectId)
@@ -51,10 +65,11 @@ export function AttendancePage({ initialSectionId }: { initialSectionId?: string
       (r) => r.sectionId === activeSection.id && r.date === date
     )
     const next: Record<string, AttendanceEntry> = {}
+    const defaultTime = getCurrentLimaTimeLabel()
     enrolledStudents.forEach((st) => {
       next[st.id] = existing?.entries[st.id]
         ? { ...existing.entries[st.id] }
-        : { status: 'Presente', entryTime: '08:00 a. m.', observation: '' }
+        : { status: 'Presente', entryTime: defaultTime, observation: '' }
     })
     setDraftEntries(next)
   }, [activeSection, date, db.attendanceRecords, enrolledStudents])
@@ -88,12 +103,28 @@ export function AttendancePage({ initialSectionId }: { initialSectionId?: string
   }, [activeSection, db.attendanceRecords])
 
   const updateStudentStatus = (studentId: string, status: AttendanceStatus) => {
+    const nowTime = getCurrentLimaTimeLabel()
     setDraftEntries((prev) => ({
       ...prev,
       [studentId]: {
         status,
-        entryTime: status === 'Falta' || status === 'Justificado' ? '—' : status === 'Tardanza' ? '08:16 a. m.' : '07:56 a. m.',
+        entryTime:
+          status === 'Falta' || status === 'Justificado'
+            ? '—'
+            : prev[studentId]?.entryTime && prev[studentId]?.entryTime !== '—'
+            ? prev[studentId].entryTime
+            : nowTime,
         observation: prev[studentId]?.observation || '',
+      },
+    }))
+  }
+
+  const updateStudentEntryTime = (studentId: string, entryTime: string) => {
+    setDraftEntries((prev) => ({
+      ...prev,
+      [studentId]: {
+        ...(prev[studentId] || { status: 'Presente', entryTime: getCurrentLimaTimeLabel(), observation: '' }),
+        entryTime,
       },
     }))
   }
@@ -102,19 +133,23 @@ export function AttendancePage({ initialSectionId }: { initialSectionId?: string
     setDraftEntries((prev) => ({
       ...prev,
       [studentId]: {
-        ...(prev[studentId] || { status: 'Presente', entryTime: '07:56 a. m.', observation: '' }),
+        ...(prev[studentId] || { status: 'Presente', entryTime: getCurrentLimaTimeLabel(), observation: '' }),
         observation,
       },
     }))
   }
 
   const markAllPresent = () => {
+    const nowTime = getCurrentLimaTimeLabel()
     setDraftEntries((prev) => {
       const next: Record<string, AttendanceEntry> = {}
       enrolledStudents.forEach((st) => {
         next[st.id] = {
           status: 'Presente',
-          entryTime: '07:56 a. m.',
+          entryTime:
+            prev[st.id]?.entryTime && prev[st.id].entryTime !== '—'
+              ? prev[st.id].entryTime
+              : nowTime,
           observation: prev[st.id]?.observation || '',
         }
       })
@@ -303,7 +338,17 @@ export function AttendancePage({ initialSectionId }: { initialSectionId?: string
                         ))}
                       </select>
                     </td>
-                    <td className="py-3 px-3 text-xs text-slate-600">{entry.entryTime}</td>
+                    <td className="py-3 px-3">
+                      <input
+                        type="text"
+                        aria-label={`Hora de ingreso de ${st.fullName}`}
+                        value={entry.entryTime}
+                        disabled={entry.status === 'Falta' || entry.status === 'Justificado'}
+                        onChange={(e) => updateStudentEntryTime(st.id, e.target.value)}
+                        placeholder="08:00 a. m."
+                        className="w-28 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white disabled:opacity-50 px-2 py-1 text-xs text-slate-700 focus:border-unaj-500 focus:outline-none"
+                      />
+                    </td>
                     <td className="py-3 px-3">
                       <input
                         type="text"

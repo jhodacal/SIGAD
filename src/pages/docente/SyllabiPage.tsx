@@ -34,14 +34,15 @@ const EMPTY_SECTIONS: SyllabusSectionsData = {
   bibliography: '',
 }
 
-export function SyllabiPage() {
-  const { db, currentTeacher, saveSyllabus, notify } = useAcademic()
+export function SyllabiPage({ initialSectionId }: { initialSectionId?: string }) {
+  const { db, currentTeacher, saveSyllabus, uploadSyllabusFile, backendConnected, notify } = useAcademic()
   const [statusTab, setStatusTab] = useState<string>('Todos')
   const [editorOpen, setEditorOpen] = useState(false)
-  const [editingSectionId, setEditingSectionId] = useState<string>('')
+  const [editingSectionId, setEditingSectionId] = useState<string>(initialSectionId || '')
   const [stepIndex, setStepIndex] = useState(0)
   const [formSections, setFormSections] = useState<SyllabusSectionsData>(EMPTY_SECTIONS)
   const [uploadedFileName, setUploadedFileName] = useState<string>('')
+  const [uploading, setUploading] = useState(false)
   const [obsModal, setObsModal] = useState<{ courseName: string; observations: string } | null>(null)
 
   const teacherSections = useMemo(
@@ -82,14 +83,38 @@ export function SyllabiPage() {
     if (ok) setEditorOpen(false)
   }
 
-  const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    setUploadedFileName(file.name)
-    notify(`Archivo "${file.name}" adjuntado al sílabo`, 'info')
+    const allowed = /\.(pdf|doc|docx)$/i
+    if (!allowed.test(file.name)) {
+      notify('Formato no permitido. Solo se aceptan PDF, DOC o DOCX.', 'error')
+      e.target.value = ''
+      return
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      notify('El archivo supera el tamaño máximo de 10 MB.', 'error')
+      e.target.value = ''
+      return
+    }
+    if (backendConnected && editingSectionId) {
+      setUploading(true)
+      const ok = await uploadSyllabusFile(editingSectionId, file)
+      setUploading(false)
+      if (ok) setUploadedFileName(file.name)
+    } else {
+      setUploadedFileName(file.name)
+      notify(`Archivo "${file.name}" adjuntado al sílabo`, 'info')
+    }
+    e.target.value = ''
   }
 
   const handleDownloadSyllabus = (courseName: string, code: string, syl?: SyllabusRecord) => {
+    if (backendConnected && syl?.hasUploadedFile) {
+      window.open(`/api/syllabi/${encodeURIComponent(syl.id)}/download`, '_blank')
+      notify(`Descargando archivo adjunto "${syl.uploadedFileName || courseName}"`)
+      return
+    }
     const data = syl?.sections || EMPTY_SECTIONS
     downloadInstitutionalDocument({
       filename: `Silabo_${code}_${db.activePeriodCode}.html`,
@@ -101,7 +126,7 @@ export function SyllabiPage() {
         ['Código', code],
         ['Asignatura', courseName],
         ['Estado', syl?.status || 'Borrador'],
-        ['Avance', `${calculateSyllabusProgress(syl)}%`],
+        ['Completitud del sílabo', `${calculateSyllabusProgress(syl)}%`],
       ],
       headers: ['Sección del sílabo', 'Contenido registrado'],
       rows: SYLLABUS_SECTION_KEYS.map((item) => [item.title, data[item.key] || 'Pendiente de completar']),
@@ -122,8 +147,9 @@ export function SyllabiPage() {
         action={
           <button
             type="button"
-            onClick={() => openEditorFor(teacherSections[0]?.id || '')}
-            className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-2 shadow-sm"
+            disabled={uploading}
+            onClick={() => openEditorFor(initialSectionId || teacherSections[0]?.id || '')}
+            className="rounded-xl bg-unaj-800 hover:bg-unaj-900 disabled:opacity-50 text-white px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-2 shadow-sm"
           >
             <Plus size={16} /> Crear / editar sílabo
           </button>

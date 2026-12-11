@@ -1,9 +1,11 @@
 import json
 import math
+import os
 import re
 import uuid
 from datetime import datetime
-from flask import Blueprint, Response, jsonify, request, session
+from flask import Blueprint, Response, current_app, jsonify, request, send_from_directory, session
+from werkzeug.utils import secure_filename
 
 from .extensions import db
 from .models import (
@@ -1036,6 +1038,160 @@ def create_session():
     return jsonify(serialize_database(user)), 201
 
 
+@api_bp.patch('/sessions/<session_id>')
+@role_required('docente')
+def update_session(session_id: str):
+    user = get_current_user()
+    ses = db.session.get(ClassSession, session_id)
+    if not ses or not ses.is_active:
+        return jsonify({'error': 'Sesión de clase no encontrada.'}), 404
+    sec = db.session.get(CourseSection, ses.section_id)
+    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+    if not sec or not teacher or sec.teacher_id != teacher.id:
+        return jsonify({'error': 'No tienes permisos para editar esta sesión.'}), 403
+
+    data = request.get_json(silent=True) or {}
+    if 'date' in data:
+        date_val, err = _parse_iso_date((data.get('date') or '').strip(), 'fecha de sesión')
+        if err:
+            return jsonify({'error': err}), 400
+        ses.date = date_val
+    if 'topic' in data:
+        topic = (data.get('topic') or '').strip()
+        if not topic:
+            return jsonify({'error': 'El tema desarrollado es obligatorio.'}), 400
+        ses.topic = topic
+    if 'unit' in data:
+        ses.unit = (data.get('unit') or '').strip() or ses.unit
+    if 'activities' in data:
+        ses.activities = (data.get('activities') or '').strip()
+    if 'strategy' in data:
+        ses.strategy = (data.get('strategy') or '').strip()
+    if 'evidence' in data:
+        ses.evidence = (data.get('evidence') or '').strip()
+    if 'observations' in data:
+        ses.observations = (data.get('observations') or '').strip()
+    if 'progressPercent' in data:
+        prog, err = _parse_int(data.get('progressPercent'), 'porcentaje de avance', min_val=0, max_val=100)
+        if err:
+            return jsonify({'error': err}), 400
+        ses.progress_percent = prog
+
+    log_audit('UPDATE', 'ClassSession', ses.id, f'Edición de sesión #{ses.session_number}: {ses.topic}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+@api_bp.delete('/sessions/<session_id>')
+@role_required('docente')
+def delete_session(session_id: str):
+    user = get_current_user()
+    ses = db.session.get(ClassSession, session_id)
+    if not ses or not ses.is_active:
+        return jsonify({'error': 'Sesión de clase no encontrada.'}), 404
+    sec = db.session.get(CourseSection, ses.section_id)
+    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+    if not sec or not teacher or sec.teacher_id != teacher.id:
+        return jsonify({'error': 'No tienes permisos para eliminar esta sesión.'}), 403
+
+    ses.is_active = False
+    log_audit('SOFT_DELETE', 'ClassSession', ses.id, f'Baja lógica de sesión #{ses.session_number}: {ses.topic}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+# --- Subida y descarga real de archivos de sílabos (P2-7) ---
+ALLOWED_SYLLABUS_EXTS = {'.pdf', '.doc', '.docx'}
+ALLOWED_SYLLABUS_MIMES = {
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/octet-stream',
+}
+MAX_SYLLABUS_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+@api_bp.post('/syllabi/<section_id>/upload')
+@role_required('docente')
+def upload_syllabus_file(section_id: str):
+    user = get_current_user()
+    sec = db.session.get(CourseSection, section_id)
+    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+    if not sec or not sec.is_active or not teacher or sec.teacher_id != teacher.id:
+        return jsonify({'error': 'Sección no encontrada o sin permisos.'}), 403
+
+    uploaded = request.files.get('file')
+    if not uploaded or not uploaded.filename:
+        return jsonify({'error': 'Selecciona un archivo PDF o Word para subir.'}), 400
+
+    orig_name = secure_filename(uploaded.filename)
+    _, ext = os.path.splitext(orig_name.lower())
+    if ext not in ALLOWED_SYLLABUS_EXTS:
+        return jsonify({'error': 'Formato no permitido. Solo se aceptan archivos PDF, DOC o DOCX.'}), 400
+    if uploaded.mimetype and uploaded.mimetype not in ALLOWED_SYLLABUS_MIMES:
+        return jsonify({'error': f'Tipo MIME no permitido ({uploaded.mimetype}).'}), 400
+
+    file_bytes = uploaded.read()
+    if len(file_bytes) == 0:
+        return jsonify({'error': 'El archivo está vacío.'}), 400
+    if len(file_bytes) > MAX_SYLLABUS_BYTES:
+        return jsonify({'error': 'El archivo supera el tamaño máximo permitido (10 MB).'}), 400
+
+    uploads_dir = os.path.join(current_app.instance_path, 'uploads')
+    os.makedirs(uploads_dir, exist_ok=True)
+    stored_name = f'syl_{sec.id}_{uuid.uuid4().hex[:8]}{ext}'
+    stored_full = os.path.join(uploads_dir, stored_name)
+    with open(stored_full, 'wb') as fh:
+        fh.write(file_bytes)
+
+    syl = Syllabus.query.filter_by(section_id=sec.id).first()
+    if not syl:
+        syl = Syllabus(
+            id=f'syl-{uuid.uuid4().hex[:8]}',
+            section_id=sec.id,
+            period_code=sec.period.code if sec.period else get_active_period_code(),
+            status='Borrador',
+            updated_at=datetime.now().strftime('%Y-%m-%d'),
+            last_modified_label=datetime.now().strftime('%d %b, %I:%M %p'),
+            sections_json=json.dumps({}, ensure_ascii=False),
+        )
+        db.session.add(syl)
+
+    if syl.uploaded_file_path:
+        old_path = os.path.join(uploads_dir, os.path.basename(syl.uploaded_file_path))
+        if os.path.isfile(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+
+    syl.uploaded_file_name = orig_name
+    syl.uploaded_file_path = stored_name
+    syl.updated_at = datetime.now().strftime('%Y-%m-%d')
+    syl.last_modified_label = datetime.now().strftime('%d %b, %I:%M %p')
+    log_audit('UPLOAD', 'Syllabus', syl.id, f'Archivo de sílabo subido: {orig_name} ({len(file_bytes)} bytes)', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user)), 200
+
+
+@api_bp.get('/syllabi/<syllabus_id>/download')
+@login_required
+def download_syllabus_file(syllabus_id: str):
+    syl = db.session.get(Syllabus, syllabus_id) or Syllabus.query.filter_by(section_id=syllabus_id).first()
+    if not syl or not syl.uploaded_file_path:
+        return jsonify({'error': 'Este sílabo no tiene un archivo adjunto almacenado.'}), 404
+    uploads_dir = os.path.join(current_app.instance_path, 'uploads')
+    safe_stored = os.path.basename(syl.uploaded_file_path)
+    if not os.path.isfile(os.path.join(uploads_dir, safe_stored)):
+        return jsonify({'error': 'El archivo físico no se encuentra disponible en el servidor.'}), 404
+    return send_from_directory(
+        uploads_dir,
+        safe_stored,
+        as_attachment=True,
+        download_name=syl.uploaded_file_name or safe_stored,
+    )
+
+
 # --- Asistencia ---
 @api_bp.put('/attendance')
 @role_required('docente')
@@ -1146,6 +1302,190 @@ def create_evaluation():
     log_audit('CREATE', 'Evaluation', ev.id, f'Programación de {activity_type}: {name} ({weight}%) en {sec.subject.name}', actor=user)
     db.session.commit()
     return jsonify(serialize_database(user)), 201
+
+
+@api_bp.patch('/evaluations/<eval_id>')
+@role_required('docente')
+def update_evaluation(eval_id: str):
+    user = get_current_user()
+    ev = db.session.get(Evaluation, eval_id)
+    if not ev or not ev.is_active:
+        return jsonify({'error': 'Evaluación no encontrada.'}), 404
+    sec = db.session.get(CourseSection, ev.section_id)
+    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+    if not sec or not teacher or sec.teacher_id != teacher.id:
+        return jsonify({'error': 'No tienes permisos para editar esta evaluación.'}), 403
+    act = Act.query.filter_by(section_id=sec.id).first()
+    if act and act.status == 'Cerrada':
+        return jsonify({'error': 'El acta del curso está cerrada; no se pueden modificar evaluaciones.'}), 400
+
+    data = request.get_json(silent=True) or {}
+    if 'name' in data:
+        name = (data.get('name') or '').strip()
+        if not name:
+            return jsonify({'error': 'El nombre de la evaluación es obligatorio.'}), 400
+        ev.name = name
+    if 'type' in data:
+        if data['type'] not in VALID_EVAL_TYPES:
+            return jsonify({'error': 'Tipo de evaluación inválido.'}), 400
+        ev.activity_type = data['type']
+    if 'unit' in data:
+        ev.unit = (data.get('unit') or '').strip() or ev.unit
+    if 'scheduledDate' in data:
+        sd, err = _parse_iso_date((data.get('scheduledDate') or '').strip(), 'fecha programada')
+        if err:
+            return jsonify({'error': err}), 400
+        ev.scheduled_date = sd
+    if 'weight' in data:
+        w, err = _parse_int(data.get('weight'), 'porcentaje', min_val=1, max_val=100)
+        if err:
+            return jsonify({'error': err}), 400
+        ev.weight = w
+
+    log_audit('UPDATE', 'Evaluation', ev.id, f'Edición de evaluación {ev.name} ({ev.weight}%)', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+@api_bp.delete('/evaluations/<eval_id>')
+@role_required('docente')
+def delete_evaluation(eval_id: str):
+    user = get_current_user()
+    ev = db.session.get(Evaluation, eval_id)
+    if not ev or not ev.is_active:
+        return jsonify({'error': 'Evaluación no encontrada.'}), 404
+    sec = db.session.get(CourseSection, ev.section_id)
+    teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+    if not sec or not teacher or sec.teacher_id != teacher.id:
+        return jsonify({'error': 'No tienes permisos para eliminar esta evaluación.'}), 403
+    act = Act.query.filter_by(section_id=sec.id).first()
+    if act and act.status == 'Cerrada':
+        return jsonify({'error': 'El acta del curso está cerrada; no se pueden eliminar evaluaciones.'}), 400
+
+    ev.is_active = False
+    log_audit('SOFT_DELETE', 'Evaluation', ev.id, f'Eliminación lógica de evaluación {ev.name}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+# --- CRUDs complementarios Admin (P2-7) ---
+@api_bp.patch('/subjects/<subject_id>')
+@role_required('admin')
+def update_subject(subject_id: str):
+    user = get_current_user()
+    sub = db.session.get(Subject, subject_id)
+    if not sub or not sub.is_active:
+        return jsonify({'error': 'Asignatura no encontrada.'}), 404
+    data = request.get_json(silent=True) or {}
+    if 'name' in data:
+        name = (data.get('name') or '').strip()
+        if not name:
+            return jsonify({'error': 'El nombre de la asignatura es obligatorio.'}), 400
+        sub.name = name
+    if 'school' in data:
+        sub.school = (data.get('school') or '').strip() or sub.school
+    if 'semester' in data:
+        sub.semester = (data.get('semester') or '').strip() or sub.semester
+    if 'credits' in data:
+        credits, err = _parse_int(data.get('credits'), 'créditos', min_val=1, max_val=12)
+        if err:
+            return jsonify({'error': err}), 400
+        sub.credits = credits
+    if 'weeklyHours' in data:
+        wh, err = _parse_int(data.get('weeklyHours'), 'horas semanales', min_val=1, max_val=20)
+        if err:
+            return jsonify({'error': err}), 400
+        sub.weekly_hours = wh
+    log_audit('UPDATE', 'Subject', sub.id, f'Actualización de asignatura {sub.code} - {sub.name}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+@api_bp.patch('/teachers/<teacher_id>')
+@role_required('admin')
+def update_teacher(teacher_id: str):
+    user = get_current_user()
+    t = db.session.get(Teacher, teacher_id)
+    if not t or not t.is_active:
+        return jsonify({'error': 'Docente no encontrado.'}), 404
+    data = request.get_json(silent=True) or {}
+    if 'fullName' in data:
+        fn = (data.get('fullName') or '').strip()
+        if not fn:
+            return jsonify({'error': 'El nombre completo del docente es obligatorio.'}), 400
+        t.full_name = fn
+        t.short_name = fn[:80]
+    if 'email' in data:
+        em = (data.get('email') or '').strip().lower()
+        if not em or '@' not in em:
+            return jsonify({'error': 'Correo institucional inválido.'}), 400
+        t.email = em
+    if 'school' in data:
+        t.school = (data.get('school') or '').strip() or t.school
+    if 'category' in data:
+        t.category = (data.get('category') or '').strip() or t.category
+    if 'laborCondition' in data:
+        t.labor_condition = (data.get('laborCondition') or '').strip() or t.labor_condition
+    if 'academicDegree' in data:
+        t.academic_degree = (data.get('academicDegree') or '').strip() or t.academic_degree
+    if 'specialty' in data:
+        t.specialty = (data.get('specialty') or '').strip() or t.specialty
+    if 'maxWeeklyHours' in data:
+        mh, err = _parse_int(data.get('maxWeeklyHours'), 'horas máximas', min_val=4, max_val=40)
+        if err:
+            return jsonify({'error': err}), 400
+        t.max_weekly_hours = mh
+    log_audit('UPDATE', 'Teacher', t.id, f'Actualización de docente {t.code} - {t.full_name}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+@api_bp.patch('/students/<student_id>')
+@role_required('admin')
+def update_student(student_id: str):
+    user = get_current_user()
+    st = db.session.get(Student, student_id)
+    if not st or not st.is_active:
+        return jsonify({'error': 'Estudiante no encontrado.'}), 404
+    data = request.get_json(silent=True) or {}
+    if 'fullName' in data:
+        fn = (data.get('fullName') or '').strip()
+        if not fn:
+            return jsonify({'error': 'El nombre completo es obligatorio.'}), 400
+        st.full_name = fn
+    if 'email' in data:
+        em = (data.get('email') or '').strip().lower()
+        if not em or '@' not in em:
+            return jsonify({'error': 'Correo institucional inválido.'}), 400
+        st.email = em
+    if 'school' in data:
+        st.school = (data.get('school') or '').strip() or st.school
+    if 'semester' in data:
+        st.semester = (data.get('semester') or '').strip() or st.semester
+    log_audit('UPDATE', 'Student', st.id, f'Actualización de estudiante {st.code} - {st.full_name}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
+
+
+@api_bp.delete('/careers/<path:career_name>')
+@role_required('admin')
+def delete_career(career_name: str):
+    user = get_current_user()
+    target = (career_name or '').strip()
+    career = Career.query.filter(db.func.lower(Career.name) == target.lower(), Career.is_active.is_(True)).first()
+    if not career:
+        return jsonify({'error': 'Carrera no encontrada.'}), 404
+    in_use = (
+        Subject.query.filter_by(school=career.name, is_active=True).first()
+        or Teacher.query.filter_by(school=career.name, is_active=True).first()
+        or Student.query.filter_by(school=career.name, is_active=True).first()
+    )
+    if in_use:
+        return jsonify({'error': 'No se puede dar de baja una carrera con asignaturas, docentes o estudiantes activos.'}), 400
+    career.is_active = False
+    log_audit('SOFT_DELETE', 'Career', career.id, f'Baja lógica de carrera {career.name}', actor=user)
+    db.session.commit()
+    return jsonify(serialize_database(user))
 
 
 @api_bp.put('/evaluations/weights')
@@ -1410,18 +1750,40 @@ def create_support_ticket():
     return jsonify(serialize_database(user)), 201
 
 
+# --- Sincronización ligera (P2-5) ---
+@api_bp.get('/sync/version')
+@login_required
+def sync_version():
+    latest_audit = (
+        db.session.query(AuditLog.id, AuditLog.created_at)
+        .order_by(AuditLog.created_at.desc())
+        .first()
+    )
+    latest_grade = db.session.query(db.func.max(GradeRecord.updated_at)).scalar() or ''
+    return jsonify({
+        'version': f'{latest_audit[0]}:{latest_audit[1]}' if latest_audit else 'init',
+        'gradeUpdatedAt': latest_grade,
+    })
+
+
 # --- Reportes (Vista previa + Exportación real PDF y Excel) ---
 @api_bp.get('/reports/preview')
 @login_required
 def report_preview():
+    user = get_current_user()
     report_type = request.args.get('type', 'avance_silabico')
     period = request.args.get('period') or get_active_period_code()
     section_id = request.args.get('sectionId', '')
     school = request.args.get('school', '')
     date_from = request.args.get('dateFrom', '')
     date_to = request.args.get('dateTo', '')
+    teacher_id = request.args.get('teacherId', '')
+    if user and user.role == 'docente' and report_type == 'horario' and not teacher_id:
+        teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+        if teacher:
+            teacher_id = teacher.id
 
-    title, headers, rows = build_report_data(report_type, period, section_id, school, date_from, date_to)
+    title, headers, rows = build_report_data(report_type, period, section_id, school, date_from, date_to, teacher_id=teacher_id)
     return jsonify({'title': title, 'headers': headers, 'rows': rows})
 
 
@@ -1436,8 +1798,13 @@ def report_export():
     school = request.args.get('school', '')
     date_from = request.args.get('dateFrom', '')
     date_to = request.args.get('dateTo', '')
+    teacher_id = request.args.get('teacherId', '')
+    if user and user.role == 'docente' and report_type == 'horario' and not teacher_id:
+        teacher = Teacher.query.filter_by(user_id=user.id, is_active=True).first()
+        if teacher:
+            teacher_id = teacher.id
 
-    title, headers, rows = build_report_data(report_type, period, section_id, school, date_from, date_to)
+    title, headers, rows = build_report_data(report_type, period, section_id, school, date_from, date_to, teacher_id=teacher_id)
     log_audit('EXPORT', 'Report', report_type, f'Descarga de {title} en formato {fmt.upper()} (Periodo {period})', actor=user)
     db.session.commit()
 

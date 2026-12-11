@@ -6,12 +6,13 @@ import {
   GraduationCap,
   History,
   Layers,
+  Pencil,
   Plus,
   Trash2,
   UserCheck,
   Users,
 } from 'lucide-react'
-import { Modal } from '../../components/Modal'
+import { ConfirmDialog, Modal } from '../../components/Modal'
 import { PageHeader } from '../../components/PageHeader'
 import { StatCard } from '../../components/StatCard'
 import { StatusBadge } from '../../components/StatusBadge'
@@ -28,11 +29,15 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
     activatePeriod,
     deletePeriod,
     createSubject,
+    updateSubject,
     deleteSubject,
     createTeacher,
+    updateTeacher,
     deleteTeacher,
     createStudent,
+    updateStudent,
     deleteStudent,
+    deleteCareer,
     createSection,
     toggleEnrollment,
   } = useAcademic()
@@ -54,9 +59,32 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
   const [pStatus, setPStatus] = useState<'Planificado' | 'Activo' | 'Cerrado'>('Planificado')
   const [careerName, setCareerName] = useState('')
   const [careerFaculty, setCareerFaculty] = useState('Ingenierías')
+  const [confirmState, setConfirmState] = useState<{
+    title: string
+    message: string
+    onConfirm: () => Promise<unknown> | void
+  } | null>(null)
+
+  const confirmDialog = (
+    <ConfirmDialog
+      open={Boolean(confirmState)}
+      title={confirmState?.title || 'Confirmar baja lógica'}
+      message={confirmState?.message || ''}
+      confirmLabel="Sí, dar de baja"
+      danger
+      onClose={() => setConfirmState(null)}
+      onConfirm={async () => {
+        if (!confirmState) return
+        const fn = confirmState.onConfirm
+        setConfirmState(null)
+        await fn()
+      }}
+    />
+  )
 
   // Subject form
   const [subModal, setSubModal] = useState(false)
+  const [editingSubId, setEditingSubId] = useState<string | null>(null)
   const [sCode, setSCode] = useState('')
   const [sName, setSName] = useState('')
   const [sSchool, setSSchool] = useState('Ingeniería de Sistemas')
@@ -66,6 +94,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
 
   // Teacher form
   const [tModal, setTModal] = useState(false)
+  const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null)
   const [tCode, setTCode] = useState('')
   const [tName, setTName] = useState('')
   const [tEmail, setTEmail] = useState('')
@@ -79,6 +108,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
 
   // Student form
   const [stModal, setStModal] = useState(false)
+  const [editingStudentId, setEditingStudentId] = useState<string | null>(null)
   const [stCode, setStCode] = useState('')
   const [stName, setStName] = useState('')
   const [stEmail, setStEmail] = useState('')
@@ -114,9 +144,10 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           </form>
           <div className="institutional-card p-5 lg:col-span-2 space-y-3">
             <div className="flex items-center justify-between"><div><div className="text-[11px] font-bold uppercase tracking-wider text-unaj-600">ESCUELAS PROFESIONALES</div><h2 className="mt-1 text-base font-bold text-slate-900">Carreras registradas</h2></div><span className="rounded-full bg-unaj-50 px-2.5 py-1 text-xs font-bold text-unaj-800">{careerOptions.length}</span></div>
-            {careerOptions.length ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{careerOptions.map((career) => <div key={career} className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-unaj-50 text-unaj-700"><GraduationCap size={18}/></span><div><b className="text-sm text-slate-800">{career}</b><p className="mt-1 text-xs text-slate-500">{db.subjects.filter((s) => s.school === career).length} asignaturas · {db.teachers.filter((t) => t.school === career).length} docentes</p></div></div></div>)}</div> : <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center"><GraduationCap className="mx-auto text-slate-400" size={28}/><p className="mt-2 text-sm font-semibold text-slate-700">Aún no hay carreras registradas</p><p className="mt-1 text-xs text-slate-500">Agrega una carrera para usarla en asignaturas, docentes y estudiantes.</p></div>}
+            {careerOptions.length ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{careerOptions.map((career) => <div key={career} className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-start justify-between gap-2"><div className="flex items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-unaj-50 text-unaj-700"><GraduationCap size={18}/></span><div><b className="text-sm text-slate-800">{career}</b><p className="mt-1 text-xs text-slate-500">{db.subjects.filter((s) => s.school === career).length} asignaturas · {db.teachers.filter((t) => t.school === career).length} docentes</p></div></div><button type="button" aria-label={`Dar de baja ${career}`} onClick={() => setConfirmState({ title: 'Dar de baja carrera', message: `¿Deseas dar de baja lógica a "${career}"?`, onConfirm: () => deleteCareer(career) })} className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"><Trash2 size={14} /></button></div></div>)}</div> : <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center"><GraduationCap className="mx-auto text-slate-400" size={28}/><p className="mt-2 text-sm font-semibold text-slate-700">Aún no hay carreras registradas</p><p className="mt-1 text-xs text-slate-500">Agrega una carrera para usarla en asignaturas, docentes y estudiantes.</p></div>}
           </div>
         </div>
+        {confirmDialog}
       </div>
     )
   }
@@ -131,7 +162,13 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
         />
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard label="Periodos activos" value={db.periods.length} note={`Actual: ${db.activePeriodCode}`} icon={CalendarDays} color="blue" />
+          <StatCard
+            label="Periodos activos"
+            value={db.periods.filter((p) => p.status === 'Activo').length}
+            note={`Total: ${db.periods.length} · Actual: ${db.activePeriodCode}`}
+            icon={CalendarDays}
+            color="blue"
+          />
           <StatCard label="Asignaturas" value={db.subjects.length} note="Catálogo curricular" icon={Layers} color="indigo" />
           <StatCard label="Docentes" value={db.teachers.length} note="Con control de horas" icon={GraduationCap} color="sky" />
           <StatCard label="Estudiantes" value={db.students.length} note="Padrón académico" icon={Users} color="emerald" />
@@ -250,7 +287,13 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                           </button>
                           <button
                             type="button"
-                            onClick={() => deletePeriod(p.id)}
+                            onClick={() =>
+  setConfirmState({
+    title: `Dar de baja periodo ${p.code}`,
+    message: `¿Deseas dar de baja lógica al periodo académico "${p.name}" (${p.code})?`,
+    onConfirm: () => deletePeriod(p.id),
+  })
+}
                             title="Baja lógica"
                             className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
                           >
@@ -289,7 +332,13 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => deletePeriod(p.id)}
+                      onClick={() =>
+  setConfirmState({
+    title: `Dar de baja periodo ${p.code}`,
+    message: `¿Deseas dar de baja lógica al periodo académico "${p.name}" (${p.code})?`,
+    onConfirm: () => deletePeriod(p.id),
+  })
+}
                       aria-label={`Dar de baja periodo ${p.code}`}
                       className="rounded-lg border border-rose-200 px-3 py-1.5 text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1 text-xs font-bold"
                     >
@@ -349,6 +398,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             </div>
           </form>
         </Modal>
+        {confirmDialog}
       </div>
     )
   }
@@ -404,14 +454,39 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                   <td className="py-3 px-3 text-xs font-bold">{sub.credits}</td>
                   <td className="py-3 px-3 text-xs font-bold">{sub.weeklyHours} h</td>
                   <td className="py-3 px-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => deleteSubject(sub.id)}
-                      title="Dar de baja lógica"
-                      className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSubId(sub.id)
+                          setSCode(sub.code)
+                          setSName(sub.name)
+                          setSSchool(sub.school)
+                          setSSem(sub.semester)
+                          setSCredits(String(sub.credits))
+                          setSHours(String(sub.weeklyHours))
+                          setSubModal(true)
+                        }}
+                        title="Editar asignatura"
+                        className="rounded-lg border border-slate-200 p-1.5 text-unaj-700 hover:bg-unaj-50"
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+  setConfirmState({
+    title: `Dar de baja asignatura ${sub.code}`,
+    message: `¿Deseas dar de baja lógica a "${sub.name}" (${sub.code}) del catálogo curricular?`,
+    onConfirm: () => deleteSubject(sub.id),
+  })
+}
+                        title="Dar de baja lógica"
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -429,7 +504,13 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => deleteSubject(sub.id)}
+                    onClick={() =>
+  setConfirmState({
+    title: `Dar de baja asignatura ${sub.code}`,
+    message: `¿Deseas dar de baja lógica a "${sub.name}" (${sub.code}) del catálogo curricular?`,
+    onConfirm: () => deleteSubject(sub.id),
+  })
+}
                     aria-label={`Dar de baja ${sub.name}`}
                     className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 shrink-0"
                   >
@@ -448,20 +529,29 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           )}
         </div>
 
-        <Modal open={subModal} onClose={() => setSubModal(false)} title="Registrar asignatura">
+        <Modal open={subModal} onClose={() => { setSubModal(false); setEditingSubId(null) }} title={editingSubId ? 'Editar asignatura' : 'Registrar asignatura'}>
           <form
             onSubmit={async (e) => {
               e.preventDefault()
-              const ok = await createSubject({
-                code: sCode,
-                name: sName,
-                school: sSchool,
-                semester: sSem,
-                credits: Number(sCredits),
-                weeklyHours: Number(sHours),
-              })
+              const ok = editingSubId
+                ? await updateSubject(editingSubId, {
+                    name: sName,
+                    school: sSchool,
+                    semester: sSem,
+                    credits: Number(sCredits),
+                    weeklyHours: Number(sHours),
+                  })
+                : await createSubject({
+                    code: sCode,
+                    name: sName,
+                    school: sSchool,
+                    semester: sSem,
+                    credits: Number(sCredits),
+                    weeklyHours: Number(sHours),
+                  })
               if (ok) {
                 setSubModal(false)
+                setEditingSubId(null)
                 setSCode('')
                 setSName('')
               }
@@ -504,6 +594,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             </div>
           </form>
         </Modal>
+        {confirmDialog}
       </div>
     )
   }
@@ -555,14 +646,43 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                       <td className="py-3 px-3 text-xs font-bold">{hrs} / {t.maxWeeklyHours} h</td>
                       <td className="py-3 px-3"><StatusBadge status={t.accountStatus} /></td>
                       <td className="py-3 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => deleteTeacher(t.id)}
-                          title="Dar de baja lógica"
-                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTeacherId(t.id)
+                              setTCode(t.code)
+                              setTName(t.fullName)
+                              setTEmail(t.email)
+                              setTSchool(t.school)
+                              setTCat(t.category)
+                              setTCond(t.laborCondition)
+                              setTDeg(t.academicDegree)
+                              setTSpec(t.specialty)
+                              setTMaxH(String(t.maxWeeklyHours))
+                              setTPassword('')
+                              setTModal(true)
+                            }}
+                            title="Editar docente"
+                            className="rounded-lg border border-slate-200 p-1.5 text-unaj-700 hover:bg-unaj-50"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+  setConfirmState({
+    title: 'Dar de baja docente',
+    message: `¿Deseas dar de baja lógica a ${t.fullName} (${t.code})?`,
+    onConfirm: () => deleteTeacher(t.id),
+  })
+}
+                            title="Dar de baja lógica"
+                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -590,7 +710,13 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                     <span className="text-xs font-bold text-unaj-900">Carga: {hrs} / {t.maxWeeklyHours} h</span>
                     <button
                       type="button"
-                      onClick={() => deleteTeacher(t.id)}
+                      onClick={() =>
+  setConfirmState({
+    title: 'Dar de baja docente',
+    message: `¿Deseas dar de baja lógica a ${t.fullName} (${t.code})?`,
+    onConfirm: () => deleteTeacher(t.id),
+  })
+}
                       aria-label={`Dar de baja a ${t.fullName}`}
                       className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1"
                     >
@@ -603,24 +729,36 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           </div>
         </div>
 
-        <Modal open={tModal} onClose={() => setTModal(false)} title="Registrar docente">
+        <Modal open={tModal} onClose={() => { setTModal(false); setEditingTeacherId(null) }} title={editingTeacherId ? 'Editar docente' : 'Registrar docente'}>
           <form
             onSubmit={async (e) => {
               e.preventDefault()
-              const ok = await createTeacher({
-                code: tCode,
-                fullName: tName,
-                email: tEmail,
-                school: tSchool,
-                category: tCat,
-                laborCondition: tCond,
-                academicDegree: tDeg,
-                specialty: tSpec,
-                maxWeeklyHours: Number(tMaxH),
-                password: tPassword.trim() || undefined,
-              })
+              const ok = editingTeacherId
+                ? await updateTeacher(editingTeacherId, {
+                    fullName: tName,
+                    email: tEmail,
+                    school: tSchool,
+                    category: tCat,
+                    laborCondition: tCond,
+                    academicDegree: tDeg,
+                    specialty: tSpec,
+                    maxWeeklyHours: Number(tMaxH),
+                  })
+                : await createTeacher({
+                    code: tCode,
+                    fullName: tName,
+                    email: tEmail,
+                    school: tSchool,
+                    category: tCat,
+                    laborCondition: tCond,
+                    academicDegree: tDeg,
+                    specialty: tSpec,
+                    maxWeeklyHours: Number(tMaxH),
+                    password: tPassword.trim() || undefined,
+                  })
               if (ok) {
                 setTModal(false)
+                setEditingTeacherId(null)
                 setTCode('')
                 setTName('')
                 setTEmail('')
@@ -698,6 +836,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             </div>
           </form>
         </Modal>
+        {confirmDialog}
       </div>
     )
   }
@@ -745,14 +884,39 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                     <td className="py-3 px-3 text-xs font-semibold">{st.semester}</td>
                     <td className="py-3 px-3"><StatusBadge status={st.status} /></td>
                     <td className="py-3 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => deleteStudent(st.id)}
-                        title="Dar de baja lógica"
-                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingStudentId(st.id)
+                            setStCode(st.code)
+                            setStName(st.fullName)
+                            setStEmail(st.email)
+                            setStSchool(st.school)
+                            setStSem(st.semester)
+                            setStPassword('')
+                            setStModal(true)
+                          }}
+                          title="Editar estudiante"
+                          className="rounded-lg border border-slate-200 p-1.5 text-unaj-700 hover:bg-unaj-50"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+  setConfirmState({
+    title: 'Dar de baja estudiante',
+    message: `¿Deseas dar de baja lógica a ${st.fullName} (${st.code})?`,
+    onConfirm: () => deleteStudent(st.id),
+  })
+}
+                          title="Dar de baja lógica"
+                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -774,7 +938,13 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
                   <span>{st.school}</span>
                   <button
                     type="button"
-                    onClick={() => deleteStudent(st.id)}
+                    onClick={() =>
+  setConfirmState({
+    title: 'Dar de baja estudiante',
+    message: `¿Deseas dar de baja lógica a ${st.fullName} (${st.code})?`,
+    onConfirm: () => deleteStudent(st.id),
+  })
+}
                     aria-label={`Dar de baja a ${st.fullName}`}
                     className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1"
                   >
@@ -786,20 +956,28 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
           </div>
         </div>
 
-        <Modal open={stModal} onClose={() => setStModal(false)} title="Registrar estudiante">
+        <Modal open={stModal} onClose={() => { setStModal(false); setEditingStudentId(null) }} title={editingStudentId ? 'Editar estudiante' : 'Registrar estudiante'}>
           <form
             onSubmit={async (e) => {
               e.preventDefault()
-              const ok = await createStudent({
-                code: stCode,
-                fullName: stName,
-                email: stEmail,
-                school: stSchool,
-                semester: stSem,
-                password: stPassword.trim() || undefined,
-              })
+              const ok = editingStudentId
+                ? await updateStudent(editingStudentId, {
+                    fullName: stName,
+                    email: stEmail,
+                    school: stSchool,
+                    semester: stSem,
+                  })
+                : await createStudent({
+                    code: stCode,
+                    fullName: stName,
+                    email: stEmail,
+                    school: stSchool,
+                    semester: stSem,
+                    password: stPassword.trim() || undefined,
+                  })
               if (ok) {
                 setStModal(false)
+                setEditingStudentId(null)
                 setStCode('')
                 setStName('')
                 setStEmail('')
@@ -849,6 +1027,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             </div>
           </form>
         </Modal>
+        {confirmDialog}
       </div>
     )
   }
@@ -957,6 +1136,17 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
         <form
           onSubmit={async (e) => {
             e.preventDefault()
+            const subObj = db.subjects.find((s) => s.id === secSubject)
+            const weeklyHours = Math.max(2, subObj?.weeklyHours || 4)
+            const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
+            const daySequence = [0, 2, 4, 1, 3, 5]
+            let remaining = weeklyHours
+            const generatedBlocks = daySequence.flatMap((dayIndex) => {
+              if (remaining <= 0) return []
+              const durationHours = Math.min(2, remaining)
+              remaining -= durationHours
+              return [{ dayIndex, dayName: dayNames[dayIndex], startHour: 8, durationHours, room: secRoom, type: 'Teoría' as const }]
+            })
             const res = await createSection({
               periodCode: secPeriod,
               subjectId: secSubject,
@@ -964,6 +1154,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
               section: secCode,
               room: secRoom,
               scheduleText: secSched,
+              scheduleBlocks: generatedBlocks,
               maxCapacity: Number(secCap),
             })
             if (res.ok) setSecModal(false)
