@@ -387,6 +387,7 @@ def serialize_database(current_user: User | None = None) -> dict:
                 'updatedAt': syl.updated_at,
                 'lastModifiedLabel': syl.last_modified_label,
                 'uploadedFileName': syl.uploaded_file_name,
+                'hasUploadedFile': bool(syl.uploaded_file_path),
                 'observations': syl.observations,
                 'sections': json.loads(syl.sections_json or '{}'),
             }

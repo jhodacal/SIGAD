@@ -231,8 +231,23 @@ export function ReportsPage() {
               className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium"
             >
               <option value="Todas las escuelas">Todas las escuelas</option>
-              <option value="Ingeniería de Sistemas">Ingeniería de Sistemas</option>
-              <option value="Ingeniería Industrial">Ingeniería Industrial</option>
+              {Array.from(
+                new Set(
+                  [
+                    ...(db.careers ?? []),
+                    ...db.subjects.map((s) => s.school),
+                    ...db.teachers.map((t) => t.school),
+                  ]
+                    .map((s) => s?.trim())
+                    .filter((s): s is string => Boolean(s))
+                )
+              )
+                .sort((a, b) => a.localeCompare(b, 'es'))
+                .map((career) => (
+                  <option key={career} value={career}>
+                    {career}
+                  </option>
+                ))}
             </select>
           </label>
 

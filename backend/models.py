@@ -73,7 +73,7 @@ class Teacher(db.Model):
     __tablename__ = 'teachers'
 
     id = db.Column(db.String(36), primary_key=True)
-    user_id = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    user_id = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     code = db.Column(db.String(20), unique=True, nullable=False)
     full_name = db.Column(db.String(140), nullable=False)
     short_name = db.Column(db.String(80), nullable=False)
@@ -100,7 +100,7 @@ class Student(db.Model):
     __tablename__ = 'students'
 
     id = db.Column(db.String(36), primary_key=True)
-    user_id = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    user_id = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     code = db.Column(db.String(20), unique=True, nullable=False)
     full_name = db.Column(db.String(140), nullable=False)
     email = db.Column(db.String(120), unique=True, nullable=False)
@@ -116,9 +116,9 @@ class CourseSection(db.Model):
     __tablename__ = 'course_sections'
 
     id = db.Column(db.String(36), primary_key=True)
-    period_id = db.Column(db.String(36), db.ForeignKey('academic_periods.id'), nullable=False)
-    subject_id = db.Column(db.String(36), db.ForeignKey('subjects.id'), nullable=False)
-    teacher_id = db.Column(db.String(36), db.ForeignKey('teachers.id'), nullable=False)
+    period_id = db.Column(db.String(36), db.ForeignKey('academic_periods.id'), nullable=False, index=True)
+    subject_id = db.Column(db.String(36), db.ForeignKey('subjects.id'), nullable=False, index=True)
+    teacher_id = db.Column(db.String(36), db.ForeignKey('teachers.id'), nullable=False, index=True)
     section_code = db.Column(db.String(10), nullable=False)
     room = db.Column(db.String(60), nullable=False)
     schedule_text = db.Column(db.String(120), nullable=False)
@@ -144,8 +144,8 @@ class Enrollment(db.Model):
     __tablename__ = 'enrollments'
 
     id = db.Column(db.String(36), primary_key=True)
-    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False)
-    student_id = db.Column(db.String(36), db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False)
+    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False, index=True)
+    student_id = db.Column(db.String(36), db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False, index=True)
     enrolled_at = db.Column(db.String(32), nullable=False, default=utc_now_iso)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
@@ -164,6 +164,7 @@ class Syllabus(db.Model):
     updated_at = db.Column(db.String(20), nullable=False)
     last_modified_label = db.Column(db.String(40), nullable=False)
     uploaded_file_name = db.Column(db.String(160), nullable=True)
+    uploaded_file_path = db.Column(db.String(260), nullable=True)
     observations = db.Column(db.Text, nullable=True)
     sections_json = db.Column(db.Text, nullable=False, default='{}')
 
@@ -181,7 +182,7 @@ class ClassSession(db.Model):
     __tablename__ = 'class_sessions'
 
     id = db.Column(db.String(36), primary_key=True)
-    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False)
+    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False, index=True)
     session_number = db.Column(db.Integer, nullable=False)
     date = db.Column(db.String(20), nullable=False)
     unit = db.Column(db.String(140), nullable=False)
@@ -203,7 +204,7 @@ class AttendanceSession(db.Model):
     __tablename__ = 'attendance_sessions'
 
     id = db.Column(db.String(36), primary_key=True)
-    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False)
+    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False, index=True)
     date = db.Column(db.String(20), nullable=False)
     saved_at = db.Column(db.String(40), nullable=False)
     is_confirmed = db.Column(db.Boolean, nullable=False, default=False)
@@ -220,9 +221,9 @@ class AttendanceDetail(db.Model):
 
     id = db.Column(db.String(36), primary_key=True)
     attendance_session_id = db.Column(
-        db.String(36), db.ForeignKey('attendance_sessions.id', ondelete='CASCADE'), nullable=False
+        db.String(36), db.ForeignKey('attendance_sessions.id', ondelete='CASCADE'), nullable=False, index=True
     )
-    student_id = db.Column(db.String(36), db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False)
+    student_id = db.Column(db.String(36), db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False, index=True)
     status = db.Column(db.String(20), nullable=False, default='Presente')
     entry_time = db.Column(db.String(20), nullable=False, default='—')
     observation = db.Column(db.Text, nullable=False, default='')
@@ -237,7 +238,7 @@ class Evaluation(db.Model):
     __tablename__ = 'evaluations'
 
     id = db.Column(db.String(36), primary_key=True)
-    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False)
+    section_id = db.Column(db.String(36), db.ForeignKey('course_sections.id', ondelete='CASCADE'), nullable=False, index=True)
     name = db.Column(db.String(140), nullable=False)
     activity_type = db.Column(db.String(20), nullable=False, default='Práctica')
     unit = db.Column(db.String(80), nullable=False, default='Unidad I')
@@ -256,8 +257,8 @@ class GradeRecord(db.Model):
     __tablename__ = 'grade_records'
 
     id = db.Column(db.String(36), primary_key=True)
-    evaluation_id = db.Column(db.String(36), db.ForeignKey('evaluations.id', ondelete='CASCADE'), nullable=False)
-    student_id = db.Column(db.String(36), db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False)
+    evaluation_id = db.Column(db.String(36), db.ForeignKey('evaluations.id', ondelete='CASCADE'), nullable=False, index=True)
+    student_id = db.Column(db.String(36), db.ForeignKey('students.id', ondelete='CASCADE'), nullable=False, index=True)
     score = db.Column(db.Float, nullable=True)
     updated_at = db.Column(db.String(32), nullable=False, default=utc_now_iso)
 
@@ -305,14 +306,14 @@ class Notification(db.Model):
     __tablename__ = 'notifications'
 
     id = db.Column(db.String(36), primary_key=True)
-    user_role = db.Column(db.String(20), nullable=False, default='docente')
+    user_role = db.Column(db.String(20), nullable=False, default='docente', index=True)
     text = db.Column(db.String(200), nullable=False)
     detail = db.Column(db.String(240), nullable=False)
     time_label = db.Column(db.String(40), nullable=False)
     kind = db.Column(db.String(20), nullable=False, default='info')
     read = db.Column(db.Boolean, nullable=False, default=False)
     target_page = db.Column(db.String(60), nullable=True)
-    created_at = db.Column(db.String(32), nullable=False, default=utc_now_iso)
+    created_at = db.Column(db.String(32), nullable=False, default=utc_now_iso, index=True)
 
 
 class SupportTicket(db.Model):
@@ -330,11 +331,11 @@ class AuditLog(db.Model):
     __tablename__ = 'audit_logs'
 
     id = db.Column(db.String(36), primary_key=True)
-    user_id = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    user_id = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     actor_name = db.Column(db.String(140), nullable=False)
     actor_role = db.Column(db.String(30), nullable=False)
     action = db.Column(db.String(40), nullable=False)
     entity_type = db.Column(db.String(60), nullable=False)
     entity_id = db.Column(db.String(60), nullable=False)
     detail = db.Column(db.Text, nullable=False)
-    created_at = db.Column(db.String(32), nullable=False, default=utc_now_iso)
+    created_at = db.Column(db.String(32), nullable=False, default=utc_now_iso, index=True)

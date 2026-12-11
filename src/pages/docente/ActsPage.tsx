@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Check,
@@ -19,7 +19,7 @@ import { ActRecord } from '../../types/academic'
 import { calculateStudentAverage } from '../../utils/calculations'
 import { downloadInstitutionalDocument } from '../../utils/exporters'
 
-export function ActsPage() {
+export function ActsPage({ initialSectionId }: { initialSectionId?: string }) {
   const {
     db,
     currentTeacher,
@@ -30,7 +30,16 @@ export function ActsPage() {
     notify,
   } = useAcademic()
 
-  const [reviewAct, setReviewAct] = useState<ActRecord | null>(null)
+  const [reviewAct, setReviewAct] = useState<ActRecord | null>(() =>
+    initialSectionId ? db.acts.find((a) => a.sectionId === initialSectionId) || null : null
+  )
+
+  useEffect(() => {
+    if (initialSectionId) {
+      const match = db.acts.find((a) => a.sectionId === initialSectionId)
+      if (match) setReviewAct(match)
+    }
+  }, [initialSectionId, db.acts])
   const [closeTarget, setCloseTarget] = useState<ActRecord | null>(null)
   const [correctionTarget, setCorrectionTarget] = useState<ActRecord | null>(null)
   const [correctionNote, setCorrectionNote] = useState('')

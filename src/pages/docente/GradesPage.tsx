@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   Check,
   LockKeyhole,
+  Pencil,
   Plus,
   Send,
   Settings2,
+  Trash2,
   X,
 } from 'lucide-react'
 import { ConfirmDialog, Modal } from '../../components/Modal'
@@ -14,12 +16,15 @@ import { StatusBadge } from '../../components/StatusBadge'
 import { useAcademic } from '../../context/AcademicContext'
 import { EvaluationItem } from '../../types/academic'
 import { calculateStudentAverage, formatShortDate } from '../../utils/calculations'
+import { getLimaIsoDate } from '../../utils/dateTime'
 
 export function GradesPage({ initialSectionId }: { initialSectionId?: string }) {
   const {
     db,
     currentTeacher,
     createEvaluation,
+    updateEvaluation,
+    deleteEvaluation,
     updateEvaluationWeights,
     saveGrades,
     publishGrades,
@@ -34,16 +39,22 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
   const [sectionId, setSectionId] = useState(initialSectionId || teacherSections[0]?.id || '')
   const [draftScores, setDraftScores] = useState<Record<string, Record<string, number | ''>>>({})
   const [evalModalOpen, setEvalModalOpen] = useState(false)
+  const [editingEvalId, setEditingEvalId] = useState<string | null>(null)
+  const [deleteEvalTarget, setDeleteEvalTarget] = useState<EvaluationItem | null>(null)
   const [weightsModalOpen, setWeightsModalOpen] = useState(false)
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  // New evaluation form state
+  // New / edit evaluation form state
   const [evName, setEvName] = useState('')
   const [evType, setEvType] = useState<EvaluationItem['type']>('Práctica')
   const [evUnit, setEvUnit] = useState('Unidad III')
-  const [evDate, setEvDate] = useState('2026-11-28')
+  const [evDate, setEvDate] = useState(() => getLimaIsoDate())
   const [evWeight, setEvWeight] = useState('20')
+
+  useEffect(() => {
+    if (initialSectionId) setSectionId(initialSectionId)
+  }, [initialSectionId])
 
   // Weights editor state
   const [draftWeights, setDraftWeights] = useState<Record<string, number>>({})
@@ -194,16 +205,25 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
   const handleCreateEvaluation = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!activeSection) return
-    const ok = await createEvaluation({
-      sectionId: activeSection.id,
-      name: evName,
-      type: evType,
-      unit: evUnit,
-      scheduledDate: evDate,
-      weight: Number(evWeight),
-    })
+    const ok = editingEvalId
+      ? await updateEvaluation(editingEvalId, {
+          name: evName,
+          type: evType,
+          unit: evUnit,
+          scheduledDate: evDate,
+          weight: Number(evWeight),
+        })
+      : await createEvaluation({
+          sectionId: activeSection.id,
+          name: evName,
+          type: evType,
+          unit: evUnit,
+          scheduledDate: evDate,
+          weight: Number(evWeight),
+        })
     if (ok) {
       setEvalModalOpen(false)
+      setEditingEvalId(null)
       setEvName('')
     }
   }
@@ -233,7 +253,12 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
             <button
               type="button"
               disabled={isActClosed}
-              onClick={() => setEvalModalOpen(true)}
+              onClick={() => {
+                setEditingEvalId(null)
+                setEvName('')
+                setEvDate(getLimaIsoDate())
+                setEvalModalOpen(true)
+              }}
               className="rounded-xl bg-unaj-800 hover:bg-unaj-900 disabled:opacity-50 text-white px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm"
             >
               <Plus size={16} /> Programar evaluación
@@ -269,11 +294,41 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
                 key={ev.id}
                 className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
               >
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-unaj-800">{ev.type}</span>
-                  <span className="rounded-md bg-unaj-100 text-unaj-900 px-1.5 py-0.5 font-extrabold">
-                    {ev.weight}%
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-unaj-800">{ev.type}</span>
+                    <span className="rounded-md bg-unaj-100 text-unaj-900 px-1.5 py-0.5 font-extrabold">
+                      {ev.weight}%
+                    </span>
+                  </div>
+                  {!isActClosed && (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Editar ${ev.name}`}
+                        onClick={() => {
+                          setEditingEvalId(ev.id)
+                          setEvName(ev.name)
+                          setEvType(ev.type)
+                          setEvUnit(ev.unit)
+                          setEvDate(ev.scheduledDate)
+                          setEvWeight(String(ev.weight))
+                          setEvalModalOpen(true)
+                        }}
+                        className="rounded p-0.5 text-slate-500 hover:bg-unaj-100 hover:text-unaj-800"
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Eliminar ${ev.name}`}
+                        onClick={() => setDeleteEvalTarget(ev)}
+                        className="rounded p-0.5 text-slate-500 hover:bg-rose-100 hover:text-rose-700"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="font-semibold text-slate-800 mt-0.5">{ev.name}</div>
                 <div className="text-[11px] text-slate-500">{formatShortDate(ev.scheduledDate)}</div>
@@ -714,6 +769,21 @@ export function GradesPage({ initialSectionId }: { initialSectionId?: string }) 
         title="Publicar calificaciones"
         message={`¿Confirmas la publicación oficial de los resultados de ${activeSubject?.name}? Los estudiantes podrán visualizar sus promedios finales inmediatamente.`}
         confirmLabel="Sí, publicar resultados"
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteEvalTarget)}
+        onClose={() => setDeleteEvalTarget(null)}
+        onConfirm={async () => {
+          if (!deleteEvalTarget) return
+          const id = deleteEvalTarget.id
+          setDeleteEvalTarget(null)
+          await deleteEvaluation(id)
+        }}
+        title={`Eliminar evaluación`}
+        message={`¿Deseas eliminar "${deleteEvalTarget?.name || ''}" (${deleteEvalTarget?.weight || 0}%)? Recuerda ajustar las ponderaciones restantes al 100%.`}
+        confirmLabel="Sí, eliminar"
+        danger
       />
     </div>
   )

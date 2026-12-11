@@ -124,6 +124,7 @@ interface AcademicContextValue {
     uploadedFileName?: string,
     submitForReview?: boolean
   ) => Promise<boolean>
+  uploadSyllabusFile: (sectionId: string, file: File) => Promise<boolean>
   reviewSyllabus: (syllabusId: string, status: 'Aprobado' | 'Observado', observations?: string) => Promise<boolean>
   createSession: (payload: {
     sectionId: string
@@ -136,6 +137,20 @@ interface AcademicContextValue {
     progressPercent: number
     observations: string
   }) => Promise<boolean>
+  updateSession: (
+    sessionId: string,
+    payload: {
+      date?: string
+      unit?: string
+      topic?: string
+      activities?: string
+      strategy?: string
+      evidence?: string
+      progressPercent?: number
+      observations?: string
+    }
+  ) => Promise<boolean>
+  deleteSession: (sessionId: string) => Promise<boolean>
   saveAttendance: (
     sectionId: string,
     date: string,
@@ -150,6 +165,39 @@ interface AcademicContextValue {
     scheduledDate: string
     weight: number
   }) => Promise<boolean>
+  updateEvaluation: (
+    evalId: string,
+    payload: {
+      name?: string
+      type?: EvaluationItem['type']
+      unit?: string
+      scheduledDate?: string
+      weight?: number
+    }
+  ) => Promise<boolean>
+  deleteEvaluation: (evalId: string) => Promise<boolean>
+  updateSubject: (
+    subjectId: string,
+    payload: { name?: string; school?: string; semester?: string; credits?: number; weeklyHours?: number }
+  ) => Promise<boolean>
+  updateTeacher: (
+    teacherId: string,
+    payload: {
+      fullName?: string
+      email?: string
+      school?: string
+      category?: string
+      laborCondition?: string
+      academicDegree?: string
+      specialty?: string
+      maxWeeklyHours?: number
+    }
+  ) => Promise<boolean>
+  updateStudent: (
+    studentId: string,
+    payload: { fullName?: string; email?: string; school?: string; semester?: string }
+  ) => Promise<boolean>
+  deleteCareer: (careerName: string) => Promise<boolean>
   updateEvaluationWeights: (sectionId: string, weights: Record<string, number>) => Promise<boolean>
   saveGrades: (sectionId: string, scores: Record<string, Record<string, number | ''>>) => Promise<boolean>
   publishGrades: (sectionId: string) => Promise<boolean>
@@ -550,6 +598,24 @@ export function AcademicProvider({ children }: { children: React.ReactNode }) {
     },
     submitSupportTicket: (subject, category, description) =>
       runMutation(() => apiClient.submitSupportTicket({ subject, category, description }), undefined, 'Reporte enviado a soporte académico UNAJ'),
+    uploadSyllabusFile: (sectionId, file) =>
+      runMutation(() => apiClient.uploadSyllabusFile(sectionId, file), undefined, `Archivo "${file.name}" subido correctamente`),
+    updateSession: (sessionId, payload) =>
+      runMutation(() => apiClient.updateSession(sessionId, payload), undefined, 'Sesión de clase actualizada'),
+    deleteSession: (sessionId) =>
+      runMutation(() => apiClient.deleteSession(sessionId), undefined, 'Sesión de clase dada de baja'),
+    updateEvaluation: (evalId, payload) =>
+      runMutation(() => apiClient.updateEvaluation(evalId, payload), undefined, 'Evaluación actualizada'),
+    deleteEvaluation: (evalId) =>
+      runMutation(() => apiClient.deleteEvaluation(evalId), undefined, 'Evaluación eliminada'),
+    updateSubject: (subjectId, payload) =>
+      runMutation(() => apiClient.updateSubject(subjectId, payload), undefined, 'Asignatura actualizada'),
+    updateTeacher: (teacherId, payload) =>
+      runMutation(() => apiClient.updateTeacher(teacherId, payload), undefined, 'Docente actualizado'),
+    updateStudent: (studentId, payload) =>
+      runMutation(() => apiClient.updateStudent(studentId, payload), undefined, 'Estudiante actualizado'),
+    deleteCareer: (careerName) =>
+      runMutation(() => apiClient.deleteCareer(careerName), undefined, 'Carrera dada de baja'),
   }
 
   return <AcademicContext.Provider value={value}>{children}</AcademicContext.Provider>

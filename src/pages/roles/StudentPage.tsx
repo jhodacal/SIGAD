@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Award,
   BarChart3,
@@ -55,6 +55,7 @@ export function StudentPage({
   onNavigate: (page: StudentNavPage) => void
 }) {
   const { db, currentStudent, backendConnected, notify, refreshDatabase } = useAcademic()
+  const lastSyncTokenRef = useRef<string | null>(null)
   const [viewingSyllabus, setViewingSyllabus] = useState<{
     courseName: string
     code: string
@@ -72,26 +73,44 @@ export function StudentPage({
       return
     }
 
-    let refreshing = false
-    const refresh = () => {
-      if (document.visibilityState !== 'visible' || refreshing) return
-      refreshing = true
-      void refreshDatabase('estudiante').finally(() => {
-        refreshing = false
-      })
+    let checking = false
+    const checkAndRefresh = async (force = false) => {
+      if (document.visibilityState !== 'visible' || checking) return
+      checking = true
+      try {
+        if (!backendConnected) {
+          if (force) await refreshDatabase('estudiante')
+          return
+        }
+        const sync = await apiClient.getSyncVersion()
+        const token = `${sync.version}|${sync.gradeUpdatedAt}`
+        if (force || lastSyncTokenRef.current === null || lastSyncTokenRef.current !== token) {
+          lastSyncTokenRef.current = token
+          await refreshDatabase('estudiante')
+        }
+      } catch {
+        // Silencioso en caso de desconexión temporal
+      } finally {
+        checking = false
+      }
     }
 
-    refresh()
-    const interval = window.setInterval(refresh, 15_000)
-    window.addEventListener('focus', refresh)
-    document.addEventListener('visibilitychange', refresh)
+    void checkAndRefresh(true)
+    const interval = window.setInterval(() => {
+      void checkAndRefresh(false)
+    }, 15_000)
+    const onFocusOrVisible = () => {
+      void checkAndRefresh(false)
+    }
+    window.addEventListener('focus', onFocusOrVisible)
+    document.addEventListener('visibilitychange', onFocusOrVisible)
 
     return () => {
       window.clearInterval(interval)
-      window.removeEventListener('focus', refresh)
-      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', onFocusOrVisible)
+      document.removeEventListener('visibilitychange', onFocusOrVisible)
     }
-  }, [activePage, refreshDatabase])
+  }, [activePage, backendConnected, refreshDatabase])
 
   const enrolledSections = useMemo(
     () =>
@@ -920,9 +939,19 @@ export function StudentPage({
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="font-bold text-base text-slate-900">{c.sub.name}</h3>
-                  <p className="text-xs text-slate-500">{c.sub.code} · {c.attSummary.totalSessions} sesiones registradas</p>
+                  <p className="text-xs text-slate-500">
+                    {c.sub.code} · {c.attSummary.totalSessions === 0 ? 'Sin sesiones registradas' : `${c.attSummary.totalSessions} sesiones registradas`}
+                  </p>
                 </div>
-                <StatusBadge status={c.attSummary.atRisk ? 'En riesgo' : 'Regular'} />
+                <StatusBadge
+                  status={
+                    c.attSummary.totalSessions === 0
+                      ? 'Pendiente'
+                      : c.attSummary.atRisk
+                      ? 'En riesgo'
+                      : 'Regular'
+                  }
+                />
               </div>
 
               <div className="grid grid-cols-4 gap-2 text-center text-xs">
@@ -947,10 +976,19 @@ export function StudentPage({
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-slate-500">Porcentaje de asistencia</span>
-                  <strong>{c.attSummary.rate}%</strong>
+                  <strong>{c.attSummary.totalSessions === 0 ? 'Sin registros' : `${c.attSummary.rate}%`}</strong>
                 </div>
                 <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div className={`h-full rounded-full ${c.attSummary.atRisk ? 'bg-rose-500' : 'bg-emerald-600'}`} style={{ width: `${c.attSummary.rate}%` }} />
+                  <div
+                    className={`h-full rounded-full ${
+                      c.attSummary.totalSessions === 0
+                        ? 'bg-slate-300'
+                        : c.attSummary.atRisk
+                        ? 'bg-rose-500'
+                        : 'bg-emerald-600'
+                    }`}
+                    style={{ width: `${c.attSummary.totalSessions === 0 ? 0 : c.attSummary.rate}%` }}
+                  />
                 </div>
               </div>
             </div>

@@ -24,7 +24,7 @@ import {
   calculateSyllabusProgress,
   calculateTeacherWeeklyHours,
 } from '../../utils/calculations'
-import { formatLimaDate, greetingForDate } from '../../utils/dateTime'
+import { formatHourDecimal, formatLimaDate, getLimaDayIndex, greetingForDate } from '../../utils/dateTime'
 
 export function DashboardPage({
   onNavigate,
@@ -106,48 +106,101 @@ export function DashboardPage({
     return { dayLbl, dayIndex, blocks }
   })
 
-  const pendingActivities = [
-    {
-      icon: BookMarked,
-      tone: 'bg-amber-100 text-amber-700',
-      title: 'Sílabo pendiente de enviar',
-      detail: 'Metodología de la Investigación · Borrador (33%)',
-      due: 'HOY',
-      page: 'Sílabos' as DocenteNavPage,
-    },
-    {
-      icon: ChartColumn,
-      tone: 'bg-sky-100 text-sky-700',
-      title: 'Notas de unidad pendientes',
-      detail: 'Programación I · Evaluación 3 pendiente de completar',
-      due: 'MAÑANA',
-      page: 'Evaluaciones y notas' as DocenteNavPage,
-    },
-    {
-      icon: FileCheck2,
-      tone: 'bg-rose-100 text-rose-700',
-      title: 'Acta pendiente de revisión',
-      detail: 'Estadística General · Sección A observada',
-      due: 'URGENTE',
-      page: 'Actas' as DocenteNavPage,
-    },
-    {
-      icon: ClipboardCheck,
-      tone: 'bg-emerald-100 text-emerald-700',
-      title: 'Sesiones sin registrar',
-      detail: 'Programación I · Sesión 12 de Unidad III',
-      due: 'ESTA SEMANA',
-      page: 'Sesiones de clase' as DocenteNavPage,
-    },
-    {
+  const todayLimaIndex = getLimaDayIndex(now)
+
+  const pendingActivities = (() => {
+    const items: {
+      id: string
+      icon: typeof BookMarked
+      tone: string
+      title: string
+      detail: string
+      due: string
+      page: DocenteNavPage
+      sectionId?: string
+    }[] = []
+
+    for (const sec of activeSections) {
+      const sub = db.subjects.find((s) => s.id === sec.subjectId)
+      const courseLabel = sub ? `${sub.name} · Sec. ${sec.section}` : sec.id
+      const syl = db.syllabi.find((item) => item.sectionId === sec.id)
+      const sylPct = calculateSyllabusProgress(syl)
+      if (!syl || syl.status === 'Borrador' || syl.status === 'Observado') {
+        items.push({
+          id: `syl-${sec.id}`,
+          icon: BookMarked,
+          tone: syl?.status === 'Observado' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700',
+          title: syl?.status === 'Observado' ? 'Sílabo observado por corregir' : 'Sílabo pendiente de enviar',
+          detail: `${courseLabel} · ${syl?.status || 'Borrador'} (${sylPct}%)`,
+          due: syl?.status === 'Observado' ? 'URGENTE' : 'HOY',
+          page: 'Sílabos',
+          sectionId: sec.id,
+        })
+      }
+
+      const act = db.acts.find((a) => a.sectionId === sec.id)
+      if (act && act.status !== 'Cerrada') {
+        items.push({
+          id: `act-${sec.id}`,
+          icon: FileCheck2,
+          tone: act.status === 'Observada' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700',
+          title: act.status === 'Observada' ? 'Acta observada pendiente' : 'Acta pendiente de cierre',
+          detail: `${courseLabel} · ${act.status}`,
+          due: act.status === 'Observada' ? 'URGENTE' : 'PENDIENTE',
+          page: 'Actas',
+          sectionId: sec.id,
+        })
+      }
+
+      const secEvals = db.evaluations.filter((e) => e.sectionId === sec.id)
+      const gState = db.gradeStates[sec.id]
+      let missingGrades = 0
+      for (const stId of sec.enrolledStudentIds) {
+        for (const ev of secEvals) {
+          const val = gState?.scores[stId]?.[ev.id]
+          if (val === undefined || val === '') missingGrades += 1
+        }
+      }
+      if (secEvals.length > 0 && missingGrades > 0) {
+        items.push({
+          id: `grd-${sec.id}`,
+          icon: ChartColumn,
+          tone: 'bg-sky-100 text-sky-700',
+          title: 'Notas pendientes por registrar',
+          detail: `${courseLabel} · ${missingGrades} calificación(es) faltante(s)`,
+          due: 'EN CURSO',
+          page: 'Evaluaciones y notas',
+          sectionId: sec.id,
+        })
+      }
+
+      const sesProg = calculateSectionSessionProgress(sec, db.sessions)
+      if (sesProg.pending > 0) {
+        items.push({
+          id: `ses-${sec.id}`,
+          icon: ClipboardCheck,
+          tone: 'bg-emerald-100 text-emerald-700',
+          title: 'Sesiones pendientes de dictado',
+          detail: `${courseLabel} · ${sesProg.recorded}/${sesProg.planned} dictadas (${sesProg.percent}%)`,
+          due: 'PERIODO',
+          page: 'Sesiones de clase',
+          sectionId: sec.id,
+        })
+      }
+    }
+
+    items.push({
+      id: `period-end-${db.activePeriodCode}`,
       icon: BellRing,
       tone: 'bg-indigo-100 text-indigo-700',
-      title: 'Alerta de fecha próxima',
+      title: 'Cierre de periodo académico',
       detail: `Cierre de actas finales del periodo ${db.activePeriodCode} · ${periodEndLabel}`,
       due: 'PRÓXIMO',
-      page: 'Actas' as DocenteNavPage,
-    },
-  ]
+      page: 'Actas',
+    })
+
+    return items.slice(0, 6)
+  })()
 
   return (
     <div className="space-y-6">
@@ -264,7 +317,6 @@ export function DashboardPage({
               const syl = db.syllabi.find((s) => s.sectionId === sec.id)
               const sesProgress = calculateSectionSessionProgress(sec, db.sessions)
               const sylProgress = calculateSyllabusProgress(syl)
-              const progressPct = Math.max(sesProgress.percent, sylProgress)
 
               return (
                 <article
@@ -296,13 +348,26 @@ export function DashboardPage({
                       </span>
                     </div>
 
-                    <div className="mt-3">
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="text-slate-500 font-medium">Avance del curso</span>
-                        <strong className="text-slate-900">{progressPct}%</strong>
+                    <div className="mt-3 space-y-2">
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span className="text-slate-500 font-medium">Completitud del sílabo</span>
+                          <strong className="text-slate-800">{sylProgress}%</strong>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full rounded-full bg-sky-600" style={{ width: `${sylProgress}%` }} />
+                        </div>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                        <div className="h-full rounded-full bg-unaj-700" style={{ width: `${progressPct}%` }} />
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span className="text-slate-500 font-medium">
+                            Avance de sesiones ({sesProgress.recorded}/{sesProgress.planned})
+                          </span>
+                          <strong className="text-slate-900">{sesProgress.percent}%</strong>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full rounded-full bg-unaj-700" style={{ width: `${sesProgress.percent}%` }} />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -334,9 +399,13 @@ export function DashboardPage({
               const Icon = item.icon
               return (
                 <button
-                  key={item.title}
+                  key={item.id}
                   type="button"
-                  onClick={() => onNavigate(item.page)}
+                  onClick={() =>
+                    item.sectionId
+                      ? onSelectCourse(item.sectionId, item.page)
+                      : onNavigate(item.page)
+                  }
                   className="w-full text-left rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-unaj-50 hover:border-unaj-200 p-3 flex items-start gap-3 transition"
                 >
                   <div className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${item.tone}`}>
@@ -386,11 +455,18 @@ export function DashboardPage({
             <div
               key={day.dayLbl}
               className={`rounded-xl border p-3 ${
-                day.dayIndex === 0 ? 'border-unaj-300 bg-unaj-50/50' : 'border-slate-200 bg-slate-50/40'
+                day.dayIndex === todayLimaIndex
+                  ? 'border-unaj-400 bg-unaj-50/60 ring-1 ring-unaj-200'
+                  : 'border-slate-200 bg-slate-50/40'
               }`}
             >
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-extrabold text-unaj-900">{day.dayLbl}</span>
+                <span className="text-xs font-extrabold text-unaj-900 inline-flex items-center gap-1.5">
+                  {day.dayLbl}
+                  {day.dayIndex === todayLimaIndex && (
+                    <span className="rounded bg-unaj-700 px-1.5 py-0.5 text-[9px] font-bold text-white">HOY</span>
+                  )}
+                </span>
                 <span className="text-[11px] text-slate-500 font-medium">
                   {day.blocks.length} {day.blocks.length === 1 ? 'clase' : 'clases'}
                 </span>
@@ -404,7 +480,7 @@ export function DashboardPage({
                     className="w-full text-left rounded-lg bg-white border border-slate-200 p-2 hover:border-unaj-300 transition shadow-2xs"
                   >
                     <div className="text-[10px] font-bold text-unaj-700">
-                      {String(b.startHour).padStart(2, '0')}:00 – {String(b.endHour).padStart(2, '0')}:00
+                      {formatHourDecimal(b.startHour)} – {formatHourDecimal(b.endHour)}
                     </div>
                     <div className="text-xs font-bold text-slate-900 truncate mt-0.5">{b.courseName}</div>
                     <div className="text-[11px] text-slate-500">

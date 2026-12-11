@@ -169,10 +169,18 @@ function SigadRouter() {
                 <Route path="/docente/perfil" element={<ProfilePage />} />
                 <Route
                   path="/docente/cursos"
-                  element={<CoursesPage onManageNavigate={handleSelectCourseAndNavigate} />}
+                  element={
+                    <CoursesPage
+                      initialSectionId={preselectedSectionId}
+                      onManageNavigate={handleSelectCourseAndNavigate}
+                    />
+                  }
                 />
                 <Route path="/docente/horario" element={<SchedulePage />} />
-                <Route path="/docente/silabos" element={<SyllabiPage />} />
+                <Route
+                  path="/docente/silabos"
+                  element={<SyllabiPage initialSectionId={preselectedSectionId} />}
+                />
                 <Route
                   path="/docente/sesiones"
                   element={<SessionsPage initialSectionId={preselectedSectionId} />}
@@ -185,7 +193,10 @@ function SigadRouter() {
                   path="/docente/evaluaciones"
                   element={<GradesPage initialSectionId={preselectedSectionId} />}
                 />
-                <Route path="/docente/actas" element={<ActsPage />} />
+                <Route
+                  path="/docente/actas"
+                  element={<ActsPage initialSectionId={preselectedSectionId} />}
+                />
                 <Route path="/docente/reportes" element={<ReportsPage />} />
                 <Route path="/docente/ayuda" element={<HelpPage />} />
               </>

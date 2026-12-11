@@ -5,6 +5,7 @@ from xml.sax.saxutils import escape as xml_escape
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from sqlalchemy.orm import joinedload
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -108,184 +109,251 @@ def build_report_data(
 ) -> tuple[str, list[str], list[list[str | int | float]]]:
     title = REPORT_TITLES.get(report_type, 'Reporte Académico SIGAD UNAJ')
 
-    sections_q = CourseSection.query.filter_by(is_active=True)
-    if teacher_id:
-        sections_q = sections_q.filter(CourseSection.teacher_id == teacher_id)
+    sections_q = CourseSection.query.options(
+        joinedload(CourseSection.subject),
+        joinedload(CourseSection.teacher),
+        joinedload(CourseSection.period),
+    ).filter_by(is_active=True)
+
+    period_missing = False
     if period_code and period_code != 'Todos':
         period = AcademicPeriod.query.filter_by(code=period_code, is_active=True).first()
         if period:
             sections_q = sections_q.filter(CourseSection.period_id == period.id)
         else:
-            sections_q = sections_q.filter(CourseSection.id == '')
+            period_missing = True
     if section_id:
         sections_q = sections_q.filter(CourseSection.id == section_id)
+    if teacher_id:
+        sections_q = sections_q.filter(CourseSection.teacher_id == teacher_id)
 
-    sections = sections_q.all()
+    sections = [] if period_missing else sections_q.all()
     if school and school != 'Todas las escuelas':
         sections = [s for s in sections if s.subject and s.subject.school == school]
 
+    sec_ids = [s.id for s in sections]
     rows: list[list[str | int | float]] = []
 
     if report_type == 'avance_silabico':
-        headers = ['Código', 'Asignatura', 'Escuela', 'Sección', 'Docente', 'Sesiones', 'Estado Sílabo', 'Avance (%)']
-        for sec in sections:
-            syl = Syllabus.query.filter_by(section_id=sec.id).first()
-            ses_q = ClassSession.query.filter_by(section_id=sec.id, is_active=True)
+        headers = [
+            'Código', 'Asignatura', 'Escuela', 'Sección', 'Docente',
+            'Sesiones', 'Estado Sílabo', 'Completitud Sílabo (%)', 'Avance Sesiones (%)',
+        ]
+        if sec_ids:
+            syllabi_by_sec = {
+                syl.section_id: syl
+                for syl in Syllabus.query.filter(Syllabus.section_id.in_(sec_ids)).all()
+            }
+            ses_q = ClassSession.query.filter(
+                ClassSession.section_id.in_(sec_ids),
+                ClassSession.is_active.is_(True),
+            )
             if date_from:
                 ses_q = ses_q.filter(ClassSession.date >= date_from)
             if date_to:
                 ses_q = ses_q.filter(ClassSession.date <= date_to)
-            sessions = ses_q.all()
-            ses_pct = max([s.progress_percent for s in sessions], default=0)
-            syl_pct = _calc_syllabus_percent(syl)
-            rows.append([
-                sec.subject.code if sec.subject else '',
-                sec.subject.name if sec.subject else '',
-                sec.subject.school if sec.subject else '',
-                sec.section_code,
-                sec.teacher.short_name if sec.teacher else '',
-                f'{len(sessions)}/{sec.total_planned_sessions}',
-                syl.status if syl else 'Sin registrar',
-                f'{max(ses_pct, syl_pct)}%',
-            ])
+            sessions_by_sec: dict[str, list[ClassSession]] = {}
+            for ses in ses_q.all():
+                sessions_by_sec.setdefault(ses.section_id, []).append(ses)
+
+            for sec in sections:
+                syl = syllabi_by_sec.get(sec.id)
+                sessions = sessions_by_sec.get(sec.id, [])
+                planned = sec.total_planned_sessions or 16
+                max_prog = max([s.progress_percent for s in sessions], default=0)
+                ratio_pct = min(100, round((len(sessions) / planned) * 100)) if planned else 0
+                ses_pct = max(max_prog, ratio_pct)
+                syl_pct = _calc_syllabus_percent(syl)
+                rows.append([
+                    sec.subject.code if sec.subject else '',
+                    sec.subject.name if sec.subject else '',
+                    sec.subject.school if sec.subject else '',
+                    sec.section_code,
+                    sec.teacher.short_name if sec.teacher else '',
+                    f'{len(sessions)}/{planned}',
+                    syl.status if syl else 'Sin registrar',
+                    f'{syl_pct}%',
+                    f'{ses_pct}%',
+                ])
 
     elif report_type == 'asistencia':
         headers = ['Código Est.', 'Estudiante', 'Asignatura', 'Sección', 'Sesiones', 'Presentes', 'Tardanzas', 'Faltas', '% Asistencia', 'Estado']
-        for sec in sections:
-            att_q = AttendanceSession.query.filter_by(section_id=sec.id)
+        if sec_ids:
+            att_q = AttendanceSession.query.options(
+                joinedload(AttendanceSession.details)
+            ).filter(AttendanceSession.section_id.in_(sec_ids))
             if date_from:
                 att_q = att_q.filter(AttendanceSession.date >= date_from)
             if date_to:
                 att_q = att_q.filter(AttendanceSession.date <= date_to)
-            att_sessions = att_q.all()
-            enrolls = Enrollment.query.filter_by(section_id=sec.id, is_active=True).all()
-            for enr in enrolls:
-                student = db.session.get(Student, enr.student_id)
-                if not student or not student.is_active:
-                    continue
-                p = t = f = j = 0
-                for att in att_sessions:
-                    det = AttendanceDetail.query.filter_by(
-                        attendance_session_id=att.id, student_id=student.id
-                    ).first()
-                    if not det:
+            att_by_sec: dict[str, list[AttendanceSession]] = {}
+            for att in att_q.all():
+                att_by_sec.setdefault(att.section_id, []).append(att)
+
+            enrolls_all = Enrollment.query.filter(
+                Enrollment.section_id.in_(sec_ids),
+                Enrollment.is_active.is_(True),
+            ).all()
+            enrolls_by_sec: dict[str, list[Enrollment]] = {}
+            student_ids: set[str] = set()
+            for enr in enrolls_all:
+                enrolls_by_sec.setdefault(enr.section_id, []).append(enr)
+                student_ids.add(enr.student_id)
+            students_by_id = (
+                {st.id: st for st in Student.query.filter(Student.id.in_(student_ids), Student.is_active.is_(True)).all()}
+                if student_ids
+                else {}
+            )
+
+            for sec in sections:
+                att_sessions = att_by_sec.get(sec.id, [])
+                enrolls = enrolls_by_sec.get(sec.id, [])
+                for enr in enrolls:
+                    student = students_by_id.get(enr.student_id)
+                    if not student:
                         continue
-                    if det.status == 'Presente':
-                        p += 1
-                    elif det.status == 'Tardanza':
-                        t += 1
-                    elif det.status == 'Falta':
-                        f += 1
-                    elif det.status == 'Justificado':
-                        j += 1
-                total = len(att_sessions)
-                rate = round(((p + t + j) / total) * 100) if total > 0 else 100
-                risk = 'En riesgo' if (f >= 2 or rate < 80) else 'Regular'
-                rows.append([
-                    student.code,
-                    student.full_name,
-                    sec.subject.name if sec.subject else '',
-                    sec.section_code,
-                    total,
-                    p,
-                    t,
-                    f,
-                    f'{rate}%',
-                    risk,
-                ])
+                    p = t = f = j = 0
+                    for att in att_sessions:
+                        det = next((d for d in att.details if d.student_id == student.id), None)
+                        if not det:
+                            continue
+                        if det.status == 'Presente':
+                            p += 1
+                        elif det.status == 'Tardanza':
+                            t += 1
+                        elif det.status == 'Falta':
+                            f += 1
+                        elif det.status == 'Justificado':
+                            j += 1
+                    total = len(att_sessions)
+                    if total == 0:
+                        rate_lbl = 'Sin registros'
+                        risk = 'Sin registros'
+                    else:
+                        rate = round(((p + t + j) / total) * 100)
+                        rate_lbl = f'{rate}%'
+                        risk = 'En riesgo' if (f >= 2 or rate < 80) else 'Regular'
+                    rows.append([
+                        student.code,
+                        student.full_name,
+                        sec.subject.name if sec.subject else '',
+                        sec.section_code,
+                        total,
+                        p,
+                        t,
+                        f,
+                        rate_lbl,
+                        risk,
+                    ])
 
     elif report_type == 'actas_notas':
         headers = ['Código', 'Asignatura', 'Sección', 'Periodo', 'Estudiantes', 'Aprobados', 'Desaprobados', 'Estado Acta', 'Código Verificación']
-        for sec in sections:
-            act = Act.query.filter_by(section_id=sec.id).first()
-            evals = Evaluation.query.filter_by(section_id=sec.id, is_active=True).all()
-            enrolls = Enrollment.query.filter_by(section_id=sec.id, is_active=True).all()
-            grades = (
-                GradeRecord.query.filter(GradeRecord.evaluation_id.in_([e.id for e in evals])).all()
-                if evals
-                else []
-            )
-            gmap = {(g.evaluation_id, g.student_id): g.score for g in grades}
-            approved = failed = 0
-            for enr in enrolls:
-                avg, _, status = _calc_student_weighted_result(enr.student_id, evals, gmap)
-                if avg is None:
-                    continue
-                if status == 'Aprobado':
-                    approved += 1
-                elif status == 'Desaprobado':
-                    failed += 1
-            rows.append([
-                sec.subject.code if sec.subject else '',
-                sec.subject.name if sec.subject else '',
-                sec.section_code,
-                sec.period.code if sec.period else '',
-                len(enrolls),
-                approved,
-                failed,
-                act.status if act else 'Sin acta',
-                act.verification_code or '—' if act else '—',
-            ])
+        if sec_ids:
+            acts_by_sec = {a.section_id: a for a in Act.query.filter(Act.section_id.in_(sec_ids)).all()}
+            evals_all = Evaluation.query.filter(Evaluation.section_id.in_(sec_ids), Evaluation.is_active.is_(True)).all()
+            evals_by_sec: dict[str, list[Evaluation]] = {}
+            for ev in evals_all:
+                evals_by_sec.setdefault(ev.section_id, []).append(ev)
+            enrolls_all = Enrollment.query.filter(Enrollment.section_id.in_(sec_ids), Enrollment.is_active.is_(True)).all()
+            enrolls_by_sec: dict[str, list[Enrollment]] = {}
+            for enr in enrolls_all:
+                enrolls_by_sec.setdefault(enr.section_id, []).append(enr)
+            all_eval_ids = [e.id for e in evals_all]
+            grades_all = GradeRecord.query.filter(GradeRecord.evaluation_id.in_(all_eval_ids)).all() if all_eval_ids else []
+            gmap = {(g.evaluation_id, g.student_id): g.score for g in grades_all}
+
+            for sec in sections:
+                act = acts_by_sec.get(sec.id)
+                evals = evals_by_sec.get(sec.id, [])
+                enrolls = enrolls_by_sec.get(sec.id, [])
+                approved = failed = 0
+                for enr in enrolls:
+                    avg, _, status = _calc_student_weighted_result(enr.student_id, evals, gmap)
+                    if avg is None:
+                        continue
+                    if status == 'Aprobado':
+                        approved += 1
+                    elif status == 'Desaprobado':
+                        failed += 1
+                rows.append([
+                    sec.subject.code if sec.subject else '',
+                    sec.subject.name if sec.subject else '',
+                    sec.section_code,
+                    sec.period.code if sec.period else '',
+                    len(enrolls),
+                    approved,
+                    failed,
+                    act.status if act else 'Sin acta',
+                    act.verification_code or '—' if act else '—',
+                ])
 
     elif report_type == 'rendimiento':
         headers = ['Código', 'Asignatura', 'Sección', 'Matriculados', 'Promedio General', 'Nota Mín.', 'Nota Máx.', 'Tasa Aprobación']
-        for sec in sections:
-            evals = Evaluation.query.filter_by(section_id=sec.id, is_active=True).all()
-            enrolls = Enrollment.query.filter_by(section_id=sec.id, is_active=True).all()
-            grades = (
-                GradeRecord.query.filter(GradeRecord.evaluation_id.in_([e.id for e in evals])).all()
-                if evals
-                else []
-            )
-            gmap = {(g.evaluation_id, g.student_id): g.score for g in grades}
-            avgs = [
-                avg
-                for enr in enrolls
-                if (avg := _calc_student_weighted_average(enr.student_id, evals, gmap)) is not None
-            ]
-            if avgs:
-                mean_avg = round(sum(avgs) / len(avgs), 1)
-                min_g = min(avgs)
-                max_g = max(avgs)
-                pass_rate = f'{round((sum(1 for a in avgs if a >= 11) / len(avgs)) * 100)}%'
-            else:
-                mean_avg = min_g = max_g = 0
-                pass_rate = '0%'
-            rows.append([
-                sec.subject.code if sec.subject else '',
-                sec.subject.name if sec.subject else '',
-                sec.section_code,
-                len(enrolls),
-                mean_avg,
-                min_g,
-                max_g,
-                pass_rate,
-            ])
+        if sec_ids:
+            evals_all = Evaluation.query.filter(Evaluation.section_id.in_(sec_ids), Evaluation.is_active.is_(True)).all()
+            evals_by_sec: dict[str, list[Evaluation]] = {}
+            for ev in evals_all:
+                evals_by_sec.setdefault(ev.section_id, []).append(ev)
+            enrolls_all = Enrollment.query.filter(Enrollment.section_id.in_(sec_ids), Enrollment.is_active.is_(True)).all()
+            enrolls_by_sec: dict[str, list[Enrollment]] = {}
+            for enr in enrolls_all:
+                enrolls_by_sec.setdefault(enr.section_id, []).append(enr)
+            all_eval_ids = [e.id for e in evals_all]
+            grades_all = GradeRecord.query.filter(GradeRecord.evaluation_id.in_(all_eval_ids)).all() if all_eval_ids else []
+            gmap = {(g.evaluation_id, g.student_id): g.score for g in grades_all}
+
+            for sec in sections:
+                evals = evals_by_sec.get(sec.id, [])
+                enrolls = enrolls_by_sec.get(sec.id, [])
+                avgs = [
+                    avg
+                    for enr in enrolls
+                    if (avg := _calc_student_weighted_average(enr.student_id, evals, gmap)) is not None
+                ]
+                if avgs:
+                    mean_avg = round(sum(avgs) / len(avgs), 1)
+                    min_g = min(avgs)
+                    max_g = max(avgs)
+                    pass_rate = f'{round((sum(1 for a in avgs if a >= 11) / len(avgs)) * 100)}%'
+                else:
+                    mean_avg = min_g = max_g = 0
+                    pass_rate = '0%'
+                rows.append([
+                    sec.subject.code if sec.subject else '',
+                    sec.subject.name if sec.subject else '',
+                    sec.section_code,
+                    len(enrolls),
+                    mean_avg,
+                    min_g,
+                    max_g,
+                    pass_rate,
+                ])
 
     elif report_type == 'carga_docente':
         headers = ['Código Doc.', 'Docente', 'Escuela', 'Categoría', 'Cursos', 'Horas Asignadas', 'Tope Máximo', 'Ocupación', 'Control']
-        teachers_q = Teacher.query.filter_by(is_active=True)
-        if teacher_id:
-            teachers_q = teachers_q.filter(Teacher.id == teacher_id)
-        teachers = teachers_q.all()
-        if school and school != 'Todas las escuelas':
-            teachers = [t for t in teachers if t.school == school]
-        for t in teachers:
-            t_sections = [s for s in sections if s.teacher_id == t.id]
-            hours = sum(s.subject.weekly_hours for s in t_sections if s.subject)
-            pct = round((hours / t.max_weekly_hours) * 100) if t.max_weekly_hours else 0
-            status_lbl = 'Excedido' if hours > t.max_weekly_hours else 'Al límite' if pct >= 90 else 'Conforme'
-            rows.append([
-                t.code,
-                t.full_name,
-                t.school,
-                t.category,
-                len(t_sections),
-                f'{hours} h',
-                f'{t.max_weekly_hours} h',
-                f'{pct}%',
-                status_lbl,
-            ])
+        if not period_missing:
+            teachers_q = Teacher.query.filter_by(is_active=True)
+            if teacher_id:
+                teachers_q = teachers_q.filter(Teacher.id == teacher_id)
+            teachers = teachers_q.all()
+            if school and school != 'Todas las escuelas':
+                teachers = [t for t in teachers if t.school == school]
+            for t in teachers:
+                t_sections = [s for s in sections if s.teacher_id == t.id]
+                hours = sum(s.subject.weekly_hours for s in t_sections if s.subject)
+                pct = round((hours / t.max_weekly_hours) * 100) if t.max_weekly_hours else 0
+                status_lbl = 'Excedido' if hours > t.max_weekly_hours else 'Al límite' if pct >= 90 else 'Conforme'
+                rows.append([
+                    t.code,
+                    t.full_name,
+                    t.school,
+                    t.category,
+                    len(t_sections),
+                    f'{hours} h',
+                    f'{t.max_weekly_hours} h',
+                    f'{pct}%',
+                    status_lbl,
+                ])
 
     elif report_type == 'horario':
         headers = ['Código', 'Asignatura', 'Sección', 'Docente', 'Horario', 'Ambiente / Aula']

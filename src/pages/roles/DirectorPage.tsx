@@ -29,12 +29,32 @@ import { ReportsPage } from '../docente/ReportsPage'
 
 const WEEK_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
 const toTimeInput = (hours: number) => {
-  const minutes = Math.round(hours * 60)
+  if (!Number.isFinite(hours)) return '08:00'
+  const clamped = Math.max(0, Math.min(23.5, hours))
+  const minutes = Math.round(clamped * 60)
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
 }
-const fromTimeInput = (value: string) => {
+const fromTimeInput = (value: string, fallback: number) => {
+  if (!value || !value.includes(':')) return fallback
   const [hours, minutes] = value.split(':').map(Number)
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return fallback
   return hours + minutes / 60
+}
+const validateScheduleBlocks = (blocks: ScheduleBlock[]): string | null => {
+  if (!blocks.length) return 'Agrega al menos un bloque horario.'
+  for (let i = 0; i < blocks.length; i += 1) {
+    const b = blocks[i]
+    if (!Number.isFinite(b.startHour) || !Number.isFinite(b.durationHours)) {
+      return `El bloque ${i + 1} tiene una hora inválida.`
+    }
+    if (b.durationHours <= 0) {
+      return `En el bloque ${i + 1}, la hora de fin debe ser mayor a la hora de inicio.`
+    }
+    if (b.startHour < 7 || b.startHour + b.durationHours > 22) {
+      return `El bloque ${i + 1} debe estar dentro del horario institucional (07:00–22:00).`
+    }
+  }
+  return null
 }
 const makeDefaultSchedule = (weeklyHours: number, room: string): ScheduleBlock[] => {
   let remaining = Math.max(2, weeklyHours)
@@ -51,6 +71,9 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
   const { db, assignTeacher, createSection, updateSectionSchedule, reviewSyllabus, reviewActByDirector } = useAcademic()
   const [observeModal, setObserveModal] = useState<{ id: string; name: string } | null>(null)
   const [obsText, setObsText] = useState('')
+  const [observeActModal, setObserveActModal] = useState<{ id: string; name: string } | null>(null)
+  const [obsActText, setObsActText] = useState('')
+  const [scheduleFormError, setScheduleFormError] = useState<string | null>(null)
   const [workloadError, setWorkloadError] = useState<string | null>(null)
   const [viewSyllabusId, setViewSyllabusId] = useState<string | null>(null)
   const [viewActId, setViewActId] = useState<string | null>(null)
@@ -293,9 +316,15 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
             })}
           </div>
         </div>
-        <Modal open={createSectionOpen} onClose={() => setCreateSectionOpen(false)} title="Crear sección y asignar docente" wide>
+        <Modal open={createSectionOpen} onClose={() => { setCreateSectionOpen(false); setScheduleFormError(null) }} title="Crear sección y asignar docente" wide>
           <form onSubmit={async (e) => {
             e.preventDefault()
+            const scheduleErr = validateScheduleBlocks(newScheduleBlocks)
+            if (scheduleErr) {
+              setScheduleFormError(scheduleErr)
+              return
+            }
+            setScheduleFormError(null)
             const formattedSchedule = newScheduleBlocks
               .map((block) => `${block.dayName} ${toTimeInput(block.startHour)}–${toTimeInput(block.startHour + block.durationHours)} · ${block.type}`)
               .join(' / ')
@@ -357,34 +386,43 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
                     {WEEK_DAYS.map((day, dayIndex) => <button key={day} type="button" onClick={() => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, dayIndex, dayName: day } : item))} className={`rounded-md border px-1 py-1.5 text-[9px] font-semibold ${block.dayIndex === dayIndex ? 'border-unaj-700 bg-unaj-800 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{day}</button>)}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <label className="text-[10px] font-bold text-slate-600">Desde<input required type="time" min="07:00" max="21:30" value={toTimeInput(block.startHour)} onChange={(e) => { const startHour = fromTimeInput(e.target.value); setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, startHour, dayName: WEEK_DAYS[item.dayIndex] } : item)) }} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label>
-                    <label className="text-[10px] font-bold text-slate-600">Hasta<input required type="time" min="07:30" max="22:00" value={toTimeInput(block.startHour + block.durationHours)} onChange={(e) => { const endHour = fromTimeInput(e.target.value); setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, durationHours: endHour - item.startHour } : item)) }} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label>
+                    <label className="text-[10px] font-bold text-slate-600">Desde<input required type="time" min="07:00" max="21:30" value={toTimeInput(block.startHour)} onChange={(e) => { const startHour = fromTimeInput(e.target.value, block.startHour); setScheduleFormError(null); setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, startHour, durationHours: Math.max(0.5, item.durationHours), dayName: WEEK_DAYS[item.dayIndex] } : item)) }} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label>
+                    <label className="text-[10px] font-bold text-slate-600">Hasta<input required type="time" min="07:30" max="22:00" value={toTimeInput(block.startHour + block.durationHours)} onChange={(e) => { const endHour = fromTimeInput(e.target.value, block.startHour + block.durationHours); setScheduleFormError(null); setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, durationHours: Number((endHour - item.startHour).toFixed(2)) } : item)) }} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label>
                     <label className="text-[10px] font-bold text-slate-600">Tipo de sesión<select value={block.type} onChange={(e) => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, type: e.target.value as ScheduleBlock['type'] } : item))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"><option>Teoría</option><option>Práctica</option><option>Laboratorio</option></select></label>
                   </div>
                 </div>)}
               </div>
               <div className={`text-xs font-semibold ${newScheduleBlocks.reduce((sum, block) => sum + block.durationHours, 0) < (db.subjects.find((subject) => subject.id === newSubjectId)?.weeklyHours || 0) ? 'text-amber-700' : 'text-emerald-700'}`}>
-                Horas programadas: {newScheduleBlocks.reduce((sum, block) => sum + block.durationHours, 0)} h · Requeridas: {db.subjects.find((subject) => subject.id === newSubjectId)?.weeklyHours || 0} h/semana
+                Horas programadas: {Number(newScheduleBlocks.reduce((sum, block) => sum + Math.max(0, block.durationHours), 0).toFixed(2))} h · Requeridas: {db.subjects.find((subject) => subject.id === newSubjectId)?.weeklyHours || 0} h/semana
               </div>
+              {scheduleFormError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">{scheduleFormError}</div>}
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCreateSectionOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => { setCreateSectionOpen(false); setScheduleFormError(null) }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
               <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"><Plus size={14}/> Crear y asignar</button>
             </div>
           </form>
         </Modal>
-        <Modal open={Boolean(scheduleEditId)} onClose={() => setScheduleEditId(null)} title="Editar horario de sección" wide>
+        <Modal open={Boolean(scheduleEditId)} onClose={() => { setScheduleEditId(null); setScheduleFormError(null) }} title="Editar horario de sección" wide>
           <form onSubmit={async (e) => {
             e.preventDefault()
             if (!scheduleEditId) return
+            const scheduleErr = validateScheduleBlocks(newScheduleBlocks)
+            if (scheduleErr) {
+              setScheduleFormError(scheduleErr)
+              return
+            }
+            setScheduleFormError(null)
             const result = await updateSectionSchedule(scheduleEditId, newRoom, newScheduleBlocks.map((block) => ({ ...block, room: newRoom })))
             if (result.ok) setScheduleEditId(null)
+            else if (result.error) setScheduleFormError(result.error)
           }} className="space-y-4">
             <label className="block text-xs font-bold text-slate-700">Aula de la sección<input required value={newRoom} onChange={(e) => { setNewRoom(e.target.value); setNewScheduleBlocks((blocks) => blocks.map((block) => ({ ...block, room: e.target.value }))) }} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" /></label>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">{WEEK_DAYS.map((day, dayIndex) => { const items = newScheduleBlocks.filter((block) => block.dayIndex === dayIndex); return <div key={day} className={`min-h-16 rounded-lg border p-2 ${items.length ? 'border-unaj-200 bg-white' : 'border-slate-200 bg-slate-50'}`}><b className="text-[10px] text-slate-600">{day}</b>{items.map((block, index) => <div key={`${block.dayIndex}-${block.startHour}-${index}`} className="mt-1 rounded bg-unaj-50 px-1 py-1 text-[9px] font-semibold text-unaj-800">{toTimeInput(block.startHour)}–{toTimeInput(block.startHour + block.durationHours)}<span className="block truncate font-normal">{newRoom}</span></div>)}</div>})}</div>
             <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-bold text-slate-700">Bloques de clase</span><button type="button" onClick={() => setNewScheduleBlocks((blocks) => [...blocks, { dayIndex: 1, dayName: 'Martes', startHour: 10, durationHours: 2, room: newRoom, type: 'Teoría' }])} className="rounded-lg border border-unaj-200 bg-white px-3 py-2 text-xs font-bold text-unaj-800 inline-flex items-center gap-1"><Plus size={14}/> Añadir bloque</button></div>
-            {newScheduleBlocks.map((block, index) => <div key={index} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2"><div className="flex justify-between"><span className="text-[10px] font-bold uppercase text-slate-500">Bloque {index + 1}</span>{newScheduleBlocks.length > 1 && <button type="button" onClick={() => setNewScheduleBlocks((blocks) => blocks.filter((_, i) => i !== index))} className="text-[10px] font-semibold text-rose-600">Quitar</button>}</div><div className="grid grid-cols-3 sm:grid-cols-6 gap-1">{WEEK_DAYS.map((day, dayIndex) => <button type="button" key={day} onClick={() => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, dayIndex, dayName: day } : item))} className={`rounded-md border px-1 py-1.5 text-[9px] font-semibold ${block.dayIndex === dayIndex ? 'border-unaj-700 bg-unaj-800 text-white' : 'border-slate-200 bg-white text-slate-600'}`}>{day}</button>)}</div><div className="grid grid-cols-1 sm:grid-cols-3 gap-2"><label className="text-[10px] font-bold text-slate-600">Desde<input required type="time" min="07:00" max="21:30" value={toTimeInput(block.startHour)} onChange={(e) => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, startHour: fromTimeInput(e.target.value) } : item))} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label><label className="text-[10px] font-bold text-slate-600">Hasta<input required type="time" min="07:30" max="22:00" value={toTimeInput(block.startHour + block.durationHours)} onChange={(e) => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, durationHours: fromTimeInput(e.target.value) - item.startHour } : item))} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label><label className="text-[10px] font-bold text-slate-600">Tipo<select value={block.type} onChange={(e) => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, type: e.target.value as ScheduleBlock['type'] } : item))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"><option>Teoría</option><option>Práctica</option><option>Laboratorio</option></select></label></div></div>)}
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" onClick={() => setScheduleEditId(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button><button type="submit" className="rounded-xl bg-unaj-800 px-4 py-2 text-xs font-bold text-white inline-flex items-center gap-1.5"><Check size={14}/> Guardar horario</button></div>
+            {newScheduleBlocks.map((block, index) => <div key={index} className="rounded-xl border border-slate-200 bg-white p-3 space-y-2"><div className="flex justify-between"><span className="text-[10px] font-bold uppercase text-slate-500">Bloque {index + 1}</span>{newScheduleBlocks.length > 1 && <button type="button" onClick={() => setNewScheduleBlocks((blocks) => blocks.filter((_, i) => i !== index))} className="text-[10px] font-semibold text-rose-600">Quitar</button>}</div><div className="grid grid-cols-3 sm:grid-cols-6 gap-1">{WEEK_DAYS.map((day, dayIndex) => <button type="button" key={day} onClick={() => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, dayIndex, dayName: day } : item))} className={`rounded-md border px-1 py-1.5 text-[9px] font-semibold ${block.dayIndex === dayIndex ? 'border-unaj-700 bg-unaj-800 text-white' : 'border-slate-200 bg-white text-slate-600'}`}>{day}</button>)}</div><div className="grid grid-cols-1 sm:grid-cols-3 gap-2"><label className="text-[10px] font-bold text-slate-600">Desde<input required type="time" min="07:00" max="21:30" value={toTimeInput(block.startHour)} onChange={(e) => { const startHour = fromTimeInput(e.target.value, block.startHour); setScheduleFormError(null); setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, startHour, durationHours: Math.max(0.5, item.durationHours) } : item)) }} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label><label className="text-[10px] font-bold text-slate-600">Hasta<input required type="time" min="07:30" max="22:00" value={toTimeInput(block.startHour + block.durationHours)} onChange={(e) => { const endHour = fromTimeInput(e.target.value, block.startHour + block.durationHours); setScheduleFormError(null); setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, durationHours: Number((endHour - item.startHour).toFixed(2)) } : item)) }} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" /></label><label className="text-[10px] font-bold text-slate-600">Tipo<select value={block.type} onChange={(e) => setNewScheduleBlocks((blocks) => blocks.map((item, i) => i === index ? { ...item, type: e.target.value as ScheduleBlock['type'] } : item))} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs"><option>Teoría</option><option>Práctica</option><option>Laboratorio</option></select></label></div></div>)}
+            {scheduleFormError && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">{scheduleFormError}</div>}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" onClick={() => { setScheduleEditId(null); setScheduleFormError(null) }} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button><button type="submit" className="rounded-xl bg-unaj-800 px-4 py-2 text-xs font-bold text-white inline-flex items-center gap-1.5"><Check size={14}/> Guardar horario</button></div>
           </form>
         </Modal>
       </div>
@@ -606,7 +644,10 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
                             </button>
                             <button
                               type="button"
-                              onClick={() => reviewActByDirector(act.id, 'Observada', 'Verificación solicitada por Dirección de Escuela.')}
+                              onClick={() => {
+                                setObsActText(act.observationNote || '')
+                                setObserveActModal({ id: act.id, name: `${sub?.name || ''} · Sec. ${sec?.section || ''}` })
+                              }}
                               className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 px-2.5 py-1 text-xs font-bold"
                             >
                               Observar
@@ -650,7 +691,14 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
                       <button type="button" onClick={() => reviewActByDirector(act.id, 'Lista para cierre')} className="flex-1 rounded-lg bg-unaj-800 text-white py-1.5 px-2 text-xs font-bold">
                         Habilitar cierre
                       </button>
-                      <button type="button" onClick={() => reviewActByDirector(act.id, 'Observada', 'Verificación solicitada por Dirección de Escuela.')} className="flex-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 py-1.5 px-2 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setObsActText(act.observationNote || '')
+                          setObserveActModal({ id: act.id, name: `${sub?.name || ''} · Sec. ${sec?.section || ''}` })
+                        }}
+                        className="flex-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 py-1.5 px-2 text-xs font-bold"
+                      >
                         Observar
                       </button>
                     </>
@@ -661,6 +709,36 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
           })}
         </div>
       </div>
+      <Modal open={Boolean(observeActModal)} onClose={() => setObserveActModal(null)} title={`Observar acta · ${observeActModal?.name || ''}`}>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!observeActModal) return
+            const ok = await reviewActByDirector(observeActModal.id, 'Observada', obsActText.trim())
+            if (ok) {
+              setObserveActModal(null)
+              setObsActText('')
+            }
+          }}
+          className="space-y-3"
+        >
+          <label className="block text-xs font-bold text-slate-700">
+            Motivo de observación del acta
+            <textarea
+              required
+              rows={3}
+              value={obsActText}
+              onChange={(e) => setObsActText(e.target.value)}
+              placeholder="Indica el motivo o ajuste requerido antes de habilitar el cierre..."
+              className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setObserveActModal(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+            <button type="submit" className="rounded-xl bg-amber-600 text-white px-4 py-2 text-xs font-bold">Enviar observación</button>
+          </div>
+        </form>
+      </Modal>
       <Modal open={Boolean(selectedAct)} onClose={() => setViewActId(null)} title={`Acta · ${selectedActSubject?.name || ''}`} wide>
         {selectedAct && selectedActSection && (
           <div className="space-y-4">
