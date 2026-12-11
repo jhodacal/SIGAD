@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AnyNavPage, AppShell } from './components/AppShell'
 import { LoadingState } from './components/EmptyState'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/ToastContainer'
 import { AcademicProvider, useAcademic } from './context/AcademicContext'
 import { LoginPage } from './pages/LoginPage'
@@ -116,8 +117,10 @@ function SigadRouter() {
 
 export default function App() {
   return (
-    <AcademicProvider>
-      <SigadRouter />
-    </AcademicProvider>
+    <ErrorBoundary>
+      <AcademicProvider>
+        <SigadRouter />
+      </AcademicProvider>
+    </ErrorBoundary>
   )
 }

@@ -17,7 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { Modal } from '../components/Modal'
-import { DEMO_ACCOUNTS, useAcademic } from '../context/AcademicContext'
+import { DEMO_ACCOUNTS, IS_DEMO_MODE, useAcademic } from '../context/AcademicContext'
 import { UserRole } from '../types/academic'
 
 const ROLE_META: Record<
@@ -282,7 +282,8 @@ export function LoginPage() {
             </div>
           </div>
 
-          {/* Discreet Collapsible Demo Quick-Access */}
+          {/* Discreet Collapsible Demo Quick-Access (solo desarrollo / VITE_DEMO_MODE) */}
+          {IS_DEMO_MODE && (
           <div className="mt-4 rounded-xl border border-slate-200/80 bg-white/80 overflow-hidden transition-all">
             <button
               type="button"
@@ -351,6 +352,7 @@ export function LoginPage() {
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* Bottom Legal / Support Footer */}

@@ -1,5 +1,7 @@
 import os
+from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 from sqlalchemy import event
@@ -9,6 +11,21 @@ from werkzeug.exceptions import HTTPException
 
 from .extensions import db
 from .routes import api_bp
+
+
+def _parse_allowed_origins() -> list[str]:
+    raw = os.environ.get(
+        'CORS_ORIGINS',
+        'http://127.0.0.1:5000,http://localhost:5000,http://127.0.0.1:5173,http://localhost:5173',
+    )
+    return [origin.strip().rstrip('/') for origin in raw.split(',') if origin.strip()]
+
+
+def _extract_origin(header_value: str) -> str:
+    parsed = urlparse(header_value.strip())
+    if not parsed.scheme or not parsed.netloc:
+        return ''
+    return f'{parsed.scheme}://{parsed.netloc}'.rstrip('/')
 
 
 @event.listens_for(Engine, 'connect')
@@ -30,20 +47,50 @@ def create_app(test_config: dict | None = None) -> Flask:
         instance_path=str(instance_dir),
     )
 
+    is_production = os.environ.get('FLASK_ENV', '').lower() == 'production'
+    secret_key = os.environ.get('SIGAD_SECRET_KEY')
+    if is_production and not secret_key and not (test_config and test_config.get('TESTING')):
+        raise RuntimeError('SIGAD_SECRET_KEY debe configurarse explícitamente en producción.')
+
     db_path = instance_dir / 'sigad_unaj.db'
+    allowed_origins = _parse_allowed_origins()
     app.config.update(
-        SECRET_KEY=os.environ.get('SIGAD_SECRET_KEY', 'unaj-sigad-dev-secret-2026'),
+        SECRET_KEY=secret_key or 'unaj-sigad-dev-secret-2026',
         SQLALCHEMY_DATABASE_URI=os.environ.get('DATABASE_URL', f'sqlite:///{db_path.as_posix()}'),
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE='Lax',
+        SESSION_COOKIE_SECURE=os.environ.get('SESSION_COOKIE_SECURE', '1' if is_production else '0') == '1',
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
     )
     if test_config:
         app.config.update(test_config)
 
-    CORS(app, supports_credentials=True)
+    CORS(
+        app,
+        resources={r'/api/*': {'origins': allowed_origins}},
+        supports_credentials=True,
+    )
     db.init_app(app)
     app.register_blueprint(api_bp)
+
+    @app.before_request
+    def _csrf_origin_guard():
+        if not request.path.startswith('/api/'):
+            return None
+        if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            return None
+        origin_header = request.headers.get('Origin') or request.headers.get('Referer')
+        if not origin_header:
+            return None
+        req_origin = _extract_origin(origin_header)
+        host_origin = _extract_origin(request.host_url)
+        valid_origins = set(allowed_origins)
+        if host_origin:
+            valid_origins.add(host_origin)
+        if not req_origin or req_origin not in valid_origins:
+            return jsonify({'error': 'Origen de solicitud no autorizado (protección CSRF).'}), 403
+        return None
 
     @app.errorhandler(IntegrityError)
     def handle_integrity_error(_err):

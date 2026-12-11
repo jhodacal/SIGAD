@@ -23,6 +23,7 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'SIGAD-Client',
         ...(options?.headers || {}),
       },
       ...options,
