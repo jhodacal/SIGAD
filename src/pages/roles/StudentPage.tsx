@@ -1,11 +1,14 @@
 import { useMemo } from 'react'
 import {
   Award,
+  BarChart3,
   BookOpen,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
   Clock3,
+  Download,
+  TrendingUp,
   Users,
 } from 'lucide-react'
 import { PageHeader } from '../../components/PageHeader'
@@ -19,6 +22,16 @@ import {
   calculateStudentAverage,
   formatShortDate,
 } from '../../utils/calculations'
+import { downloadInstitutionalDocument } from '../../utils/exporters'
+
+const PASSING_MIN = 10.5
+const SEGMENT_COLORS = [
+  'bg-[#163d63]',
+  'bg-[#1e6495]',
+  'bg-[#0f8a6a]',
+  'bg-[#5c6f84]',
+  'bg-[#3b82f6]',
+]
 
 export function StudentPage({
   activePage,
@@ -27,7 +40,7 @@ export function StudentPage({
   activePage: StudentNavPage
   onNavigate: (page: StudentNavPage) => void
 }) {
-  const { db, currentStudent } = useAcademic()
+  const { db, currentStudent, notify } = useAcademic()
 
   const enrolledSections = useMemo(
     () =>
@@ -214,58 +227,313 @@ export function StudentPage({
     )
   }
 
+  const gradeOverview = useMemo(() => {
+    const approvedCount = courseSummaries.filter(
+      (c) => c.gradeCalc.average !== null && c.gradeCalc.average >= PASSING_MIN
+    ).length
+
+    let totalEvals = 0
+    let gradedEvals = 0
+    let bestCourse: { name: string; average: number; maxScore: number | null } | null = null
+
+    for (const c of courseSummaries) {
+      totalEvals += c.evals.length
+      let courseMax: number | null = null
+      for (const ev of c.evals) {
+        const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
+        if (raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))) {
+          gradedEvals += 1
+          const num = Number(raw)
+          if (courseMax === null || num > courseMax) courseMax = num
+        }
+      }
+      if (
+        c.gradeCalc.average !== null &&
+        (!bestCourse || c.gradeCalc.average > bestCourse.average)
+      ) {
+        bestCourse = {
+          name: c.sub.name,
+          average: c.gradeCalc.average,
+          maxScore: courseMax,
+        }
+      }
+    }
+
+    const gradedPct = totalEvals > 0 ? Math.round((gradedEvals / totalEvals) * 100) : 0
+    const diffFromMin = Number((overallAvg - PASSING_MIN).toFixed(1))
+
+    return {
+      approvedCount,
+      totalCourses: courseSummaries.length,
+      gradedPct,
+      diffFromMin,
+      bestCourse,
+    }
+  }, [courseSummaries, currentStudent.id, overallAvg])
+
+  const handleDownloadBoleta = () => {
+    const rows = courseSummaries.map((c) => {
+      const detail = c.evals
+        .map((ev) => {
+          const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
+          const val = raw !== undefined && raw !== '' ? raw : '—'
+          return `${ev.type} (${ev.weight}%): ${val}`
+        })
+        .join(' · ')
+      return [
+        `${c.sub.code} · Sec. ${c.sec.section}`,
+        c.sub.name,
+        c.teacher?.fullName || '—',
+        detail || 'Sin evaluaciones',
+        c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—',
+        c.gradeCalc.status,
+      ]
+    })
+
+    downloadInstitutionalDocument({
+      filename: `boleta_notas_${currentStudent.code}_${db.activePeriodCode}.html`,
+      title: 'Boleta de Calificaciones',
+      subtitle: `Consolidado oficial de evaluaciones y promedios ponderados del periodo ${db.activePeriodCode}.`,
+      period: db.activePeriodCode,
+      author: currentStudent.fullName,
+      metadata: [
+        ['Estudiante', currentStudent.fullName],
+        ['Código', currentStudent.code],
+        ['Escuela Profesional', currentStudent.school],
+        ['Promedio General', `${overallAvg.toFixed(1)} / 20.0`],
+      ],
+      headers: ['Código / Sec.', 'Asignatura', 'Docente', 'Detalle de evaluaciones', 'Promedio', 'Estado'],
+      rows,
+      footerNote: `Aprobadas: ${gradeOverview.approvedCount} de ${gradeOverview.totalCourses} · Generado desde SIGAD`,
+    })
+    notify('Boleta de calificaciones descargada correctamente.', 'success')
+  }
+
   if (activePage === 'Mis calificaciones') {
     return (
       <div className="space-y-6">
         <PageHeader
           eyebrow="BOLETA DE NOTAS EN VIVO"
           title="Consulta de calificaciones"
-          subtitle="Visualiza tus notas por práctica, trabajo y examen junto al promedio ponderado automático."
+          subtitle="Resumen general del ciclo y aporte proporcional de cada evaluación al promedio final."
+          action={
+            <button
+              type="button"
+              onClick={handleDownloadBoleta}
+              className="inline-flex items-center gap-2 rounded-xl bg-unaj-900 hover:bg-unaj-950 text-white px-4 py-2.5 text-xs sm:text-sm font-semibold shadow-sm transition"
+            >
+              <Download size={15} />
+              <span>Descargar boleta</span>
+            </button>
+          }
         />
 
-        <div className="space-y-5">
-          {courseSummaries.map((c) => (
-            <section key={c.sec.id} className="institutional-card p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    {c.sub.name} <span className="text-xs font-semibold text-slate-500">({c.sub.code} · Sec. {c.sec.section})</span>
-                  </h2>
-                  <p className="text-xs text-slate-500">Docente: {c.teacher?.fullName}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <div className="text-[11px] text-slate-500 uppercase font-bold">Promedio ponderado</div>
-                    <div className={`text-2xl font-extrabold ${c.gradeCalc.average !== null && c.gradeCalc.average < 11 ? 'text-rose-600' : 'text-unaj-900'}`}>
-                      {c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—'}
-                    </div>
-                  </div>
-                  <StatusBadge status={c.gradeCalc.status} />
-                </div>
+        {/* Top 3 KPI Summary Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="institutional-card p-5 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Promedio general {db.activePeriodCode}
               </div>
+              <div className="mt-1.5 flex items-baseline gap-1.5">
+                <span className="text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
+                  {overallAvg.toFixed(1)}
+                </span>
+                <span className="text-xs font-semibold text-slate-400">/ 20.0</span>
+              </div>
+              <p
+                className={`mt-2 text-xs font-medium ${
+                  gradeOverview.diffFromMin >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {gradeOverview.diffFromMin >= 0
+                  ? `+${gradeOverview.diffFromMin.toFixed(1)} puntos sobre nota mínima`
+                  : `${gradeOverview.diffFromMin.toFixed(1)} puntos bajo nota mínima`}
+              </p>
+            </div>
+            <div className="h-11 w-11 rounded-xl bg-sky-50 border border-sky-100 text-unaj-700 flex items-center justify-center shrink-0">
+              <BarChart3 size={20} />
+            </div>
+          </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {c.evals.map((ev) => {
-                  const score = c.gradeState?.scores[currentStudent.id]?.[ev.id]
-                  return (
-                    <div key={ev.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-unaj-700">{ev.type}</span>
-                        <span className="rounded bg-unaj-100 text-unaj-900 px-1.5 py-0.5 font-extrabold">{ev.weight}%</span>
+          <div className="institutional-card p-5 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Asignaturas aprobadas
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-1.5">
+                <span className="text-3xl font-extrabold text-slate-900 tabular-nums leading-none">
+                  {gradeOverview.approvedCount}
+                </span>
+                <span className="text-xs font-semibold text-slate-500">
+                  de {gradeOverview.totalCourses} {gradeOverview.totalCourses === 1 ? 'curso' : 'cursos'}
+                </span>
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                {gradeOverview.gradedPct}% de evaluaciones registradas
+              </p>
+            </div>
+            <div className="h-11 w-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+              <CheckCircle2 size={20} />
+            </div>
+          </div>
+
+          <div className="institutional-card p-5 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Mejor rendimiento
+              </div>
+              <div className="mt-1.5 text-lg font-extrabold text-slate-900 truncate">
+                {gradeOverview.bestCourse ? gradeOverview.bestCourse.name : 'Sin notas aún'}
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500">
+                {gradeOverview.bestCourse
+                  ? `Promedio ${gradeOverview.bestCourse.average.toFixed(1)}${
+                      gradeOverview.bestCourse.maxScore !== null
+                        ? ` · Nota máx. ${gradeOverview.bestCourse.maxScore}`
+                        : ''
+                    }`
+                  : 'Esperando registro de evaluaciones'}
+              </p>
+            </div>
+            <div className="h-11 w-11 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+              <TrendingUp size={20} />
+            </div>
+          </div>
+        </div>
+
+        {/* Per-Course Detailed Grade Cards */}
+        <div className="space-y-5">
+          {courseSummaries.map((c) => {
+            const evalItems = c.evals.map((ev, idx) => {
+              const raw = c.gradeState?.scores[currentStudent.id]?.[ev.id]
+              const hasScore = raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))
+              const numericScore = hasScore ? Number(raw) : null
+              const contribution = numericScore !== null ? (numericScore * ev.weight) / 100 : 0
+              return {
+                ev,
+                hasScore,
+                numericScore,
+                contribution,
+                colorClass: SEGMENT_COLORS[idx % SEGMENT_COLORS.length],
+              }
+            })
+
+            const accumulatedPoints = evalItems.reduce((sum, item) => sum + item.contribution, 0)
+
+            return (
+              <section key={c.sec.id} className="institutional-card p-5 sm:p-6 space-y-5">
+                {/* Course Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                        {c.sub.name}
+                      </h2>
+                      <span className="rounded-md bg-slate-100 border border-slate-200/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                        {c.sub.code} · Sec. {c.sec.section}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Docente: {c.teacher?.fullName || 'Por asignar'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3.5 shrink-0">
+                    <div className="text-right">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Promedio ponderado
                       </div>
-                      <div className="text-sm font-bold text-slate-900 mt-1">{ev.name}</div>
-                      <div className="mt-2 flex items-baseline justify-between">
-                        <span className="text-xs text-slate-500">{formatShortDate(ev.scheduledDate)}</span>
-                        <strong className="text-lg font-extrabold text-slate-900">
-                          {score !== undefined && score !== '' ? score : '—'}
-                        </strong>
+                      <div
+                        className={`text-2xl sm:text-[1.75rem] font-extrabold leading-tight tabular-nums ${
+                          c.gradeCalc.average !== null && c.gradeCalc.average < PASSING_MIN
+                            ? 'text-rose-600'
+                            : 'text-unaj-900'
+                        }`}
+                      >
+                        {c.gradeCalc.average !== null ? c.gradeCalc.average.toFixed(1) : '—'}
                       </div>
                     </div>
-                  )
-                })}
-              </div>
-            </section>
-          ))}
+                    <StatusBadge status={c.gradeCalc.status} />
+                  </div>
+                </div>
+
+                {/* Accumulated Contribution Progress Bar */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-500 font-medium">
+                      Aporte acumulado hacia 20 puntos (mínimo aprobatorio: {PASSING_MIN})
+                    </span>
+                    <span className="font-bold text-slate-700 tabular-nums">
+                      {accumulatedPoints.toFixed(1)} / 20.0 pts
+                    </span>
+                  </div>
+                  <div className="relative h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                    {evalItems.map((item) => {
+                      const pct = Math.min(100, Math.max(0, (item.contribution / 20) * 100))
+                      if (pct <= 0) return null
+                      return (
+                        <div
+                          key={item.ev.id}
+                          style={{ width: `${pct}%` }}
+                          title={`${item.ev.name} (${item.ev.weight}%): +${item.contribution.toFixed(1)} pts`}
+                          className={`h-full ${item.colorClass} border-r border-white/60 last:border-r-0 transition-all duration-300`}
+                        />
+                      )
+                    })}
+                    {/* Passing threshold marker at 10.5 / 20 = 52.5% */}
+                    <div
+                      className="absolute top-0 bottom-0 w-0.5 bg-slate-400/60 pointer-events-none"
+                      style={{ left: `${(PASSING_MIN / 20) * 100}%` }}
+                      title={`Mínimo aprobatorio: ${PASSING_MIN}`}
+                    />
+                  </div>
+                </div>
+
+                {/* 4-Column Evaluation Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {evalItems.map(({ ev, hasScore, numericScore, contribution }) => (
+                    <div
+                      key={ev.id}
+                      className="rounded-xl border border-slate-200/90 bg-slate-50/50 hover:bg-white hover:border-slate-300/90 transition p-4 flex flex-col justify-between min-h-[124px]"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-500">{ev.type}</span>
+                          <span className="rounded-md bg-sky-50 border border-sky-100 text-unaj-800 px-2 py-0.5 text-[11px] font-bold tabular-nums">
+                            {ev.weight}%
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-900 leading-snug mt-2">
+                          {ev.name}
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-end justify-between gap-2">
+                        <span className="text-[11px] text-slate-400">
+                          {formatShortDate(ev.scheduledDate)}
+                        </span>
+                        <div className="text-right">
+                          <div
+                            className={`text-2xl font-extrabold leading-none tabular-nums ${
+                              numericScore !== null && numericScore < PASSING_MIN
+                                ? 'text-rose-600'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {hasScore ? numericScore : '—'}
+                          </div>
+                          <div className="text-[11px] font-semibold text-slate-500 mt-1 tabular-nums">
+                            {hasScore ? `+${contribution.toFixed(1)} pts` : 'Pendiente'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )
+          })}
         </div>
       </div>
     )
