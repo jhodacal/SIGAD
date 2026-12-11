@@ -1,0 +1,821 @@
+import React, { useState } from 'react'
+import {
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
+  GraduationCap,
+  History,
+  Layers,
+  Plus,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react'
+import { Modal } from '../../components/Modal'
+import { PageHeader } from '../../components/PageHeader'
+import { StatCard } from '../../components/StatCard'
+import { StatusBadge } from '../../components/StatusBadge'
+import { useAcademic } from '../../context/AcademicContext'
+import { AdminNavPage, TeacherProfile } from '../../types/academic'
+import { calculateTeacherWeeklyHours } from '../../utils/calculations'
+import { ReportsPage } from '../docente/ReportsPage'
+
+export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
+  const {
+    db,
+    createPeriod,
+    activatePeriod,
+    deletePeriod,
+    createSubject,
+    deleteSubject,
+    createTeacher,
+    deleteTeacher,
+    createStudent,
+    deleteStudent,
+    createSection,
+    toggleEnrollment,
+  } = useAcademic()
+
+  // Period form
+  const [periodModal, setPeriodModal] = useState(false)
+  const [pCode, setPCode] = useState('')
+  const [pName, setPName] = useState('')
+  const [pStart, setPStart] = useState('2027-03-15')
+  const [pEnd, setPEnd] = useState('2027-07-16')
+  const [pStatus, setPStatus] = useState<'Planificado' | 'Activo' | 'Cerrado'>('Planificado')
+
+  // Subject form
+  const [subModal, setSubModal] = useState(false)
+  const [sCode, setSCode] = useState('')
+  const [sName, setSName] = useState('')
+  const [sSchool, setSSchool] = useState('Ingeniería de Sistemas')
+  const [sSem, setSSem] = useState('IV')
+  const [sCredits, setSCredits] = useState('4')
+  const [sHours, setSHours] = useState('4')
+
+  // Teacher form
+  const [tModal, setTModal] = useState(false)
+  const [tCode, setTCode] = useState('')
+  const [tName, setTName] = useState('')
+  const [tEmail, setTEmail] = useState('')
+  const [tSchool, setTSchool] = useState('Ingeniería de Sistemas')
+  const [tCat, setTCat] = useState<TeacherProfile['category']>('Asociado')
+  const [tCond, setTCond] = useState<TeacherProfile['laborCondition']>('Nombrado')
+  const [tDeg, setTDeg] = useState('Magíster en Ingeniería')
+  const [tSpec, setTSpec] = useState('Ingeniería de Software')
+  const [tMaxH, setTMaxH] = useState('16')
+
+  // Student form
+  const [stModal, setStModal] = useState(false)
+  const [stCode, setStCode] = useState('')
+  const [stName, setStName] = useState('')
+  const [stEmail, setStEmail] = useState('')
+  const [stSchool, setStSchool] = useState('Ingeniería de Sistemas')
+  const [stSem, setStSem] = useState('III')
+
+  // Section + Enrollment
+  const [secModal, setSecModal] = useState(false)
+  const [secPeriod, setSecPeriod] = useState(db.activePeriodCode)
+  const [secSubject, setSecSubject] = useState(db.subjects[0]?.id || '')
+  const [secTeacher, setSecTeacher] = useState(db.teachers[1]?.id || db.teachers[0]?.id || '')
+  const [secCode, setSecCode] = useState('B')
+  const [secRoom, setSecRoom] = useState('Aula 205')
+  const [secSched, setSecSched] = useState('Vie 08:00 – 12:00')
+  const [secCap, setSecCap] = useState('35')
+  const [selectedSectionId, setSelectedSectionId] = useState(db.sections[0]?.id || '')
+
+  if (activePage === 'Reportes') {
+    return <ReportsPage />
+  }
+
+  if (activePage === 'Resumen institucional') {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="ADMINISTRACIÓN SIGAD UNAJ"
+          title="Panel administrativo académico"
+          subtitle="Gestión centralizada de periodos académicos, asignaturas, docentes, estudiantes, matrícula por sección y trazabilidad."
+        />
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard label="Periodos activos" value={db.periods.length} note={`Actual: ${db.activePeriodCode}`} icon={CalendarDays} color="blue" />
+          <StatCard label="Asignaturas" value={db.subjects.length} note="Catálogo curricular" icon={Layers} color="indigo" />
+          <StatCard label="Docentes" value={db.teachers.length} note="Con control de horas" icon={GraduationCap} color="sky" />
+          <StatCard label="Estudiantes" value={db.students.length} note="Padrón académico" icon={Users} color="emerald" />
+        </div>
+
+        {/* Bitácora de Auditoría / Trazabilidad */}
+        <section className="institutional-card p-5 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="h-9 w-9 rounded-xl bg-unaj-100 text-unaj-800 flex items-center justify-center">
+              <History size={18} />
+            </div>
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-unaj-600">
+                TRAZABILIDAD DEL SISTEMA
+              </div>
+              <h2 className="text-lg font-bold text-slate-900">Bitácora de operaciones</h2>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <th className="py-2.5 px-3">Fecha y hora</th>
+                  <th className="py-2.5 px-3">Usuario</th>
+                  <th className="py-2.5 px-3">Rol</th>
+                  <th className="py-2.5 px-3">Acción</th>
+                  <th className="py-2.5 px-3">Detalle</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                {(db.auditLogs || []).slice(0, 20).map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-3 font-mono text-xs text-slate-500 whitespace-nowrap">{log.createdAt}</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">{log.actorName}</td>
+                    <td className="py-2.5 px-3 uppercase text-[11px] font-bold text-unaj-700">{log.actorRole}</td>
+                    <td className="py-2.5 px-3">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                        {log.action}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600">{log.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  if (activePage === 'Periodos académicos') {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="ADMINISTRACIÓN SIGAD"
+          title="Gestión de periodos académicos"
+          subtitle="Registra periodos lectivos, activa el periodo vigente o realiza bajas lógicas."
+          action={
+            <button
+              type="button"
+              onClick={() => setPeriodModal(true)}
+              className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus size={16} /> Nuevo periodo
+            </button>
+          }
+        />
+
+        <div className="institutional-card p-5 overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-3 px-3">Código</th>
+                <th className="py-3 px-3">Denominación</th>
+                <th className="py-3 px-3">Inicio</th>
+                <th className="py-3 px-3">Fin</th>
+                <th className="py-3 px-3">Estado</th>
+                <th className="py-3 px-3 text-right">Acciones</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {db.periods.map((p) => (
+                <tr key={p.id}>
+                  <td className="py-3 px-3 font-bold text-unaj-800">{p.code}</td>
+                  <td className="py-3 px-3 font-semibold text-slate-900">{p.name}</td>
+                  <td className="py-3 px-3 text-xs">{p.startDate}</td>
+                  <td className="py-3 px-3 text-xs">{p.endDate}</td>
+                  <td className="py-3 px-3"><StatusBadge status={p.status} /></td>
+                  <td className="py-3 px-3 text-right space-x-2">
+                    {p.status !== 'Activo' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => activatePeriod(p.id)}
+                          className="rounded-lg bg-emerald-50 text-emerald-700 px-2.5 py-1 text-xs font-bold hover:bg-emerald-100"
+                        >
+                          Activar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deletePeriod(p.id)}
+                          title="Baja lógica"
+                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <Modal open={periodModal} onClose={() => setPeriodModal(false)} title="Registrar periodo académico">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const ok = await createPeriod({ code: pCode, name: pName, startDate: pStart, endDate: pEnd, status: pStatus })
+              if (ok) {
+                setPeriodModal(false)
+                setPCode('')
+                setPName('')
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Código
+                <input required value={pCode} onChange={(e) => setPCode(e.target.value)} placeholder="2027-I" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Estado inicial
+                <select value={pStatus} onChange={(e) => setPStatus(e.target.value as typeof pStatus)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
+                  <option value="Planificado">Planificado</option>
+                  <option value="Activo">Activo</option>
+                  <option value="Cerrado">Cerrado</option>
+                </select>
+              </label>
+            </div>
+            <label className="block text-xs font-bold text-slate-700">
+              Nombre del periodo
+              <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Semestre Académico 2027-I" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Fecha inicio
+                <input type="date" required value={pStart} onChange={(e) => setPStart(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Fecha fin
+                <input type="date" required value={pEnd} onChange={(e) => setPEnd(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPeriodModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+              <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold">Guardar periodo</button>
+            </div>
+          </form>
+        </Modal>
+      </div>
+    )
+  }
+
+  if (activePage === 'Asignaturas') {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="CATÁLOGO CURRICULAR"
+          title="Gestión de asignaturas"
+          subtitle="Registra cursos, créditos, horas semanales y gestiona bajas lógicas del plan de estudios."
+          action={
+            <button
+              type="button"
+              onClick={() => setSubModal(true)}
+              className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus size={16} /> Nueva asignatura
+            </button>
+          }
+        />
+
+        <div className="institutional-card p-5 overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-3 px-3">Código</th>
+                <th className="py-3 px-3">Nombre</th>
+                <th className="py-3 px-3">Escuela</th>
+                <th className="py-3 px-3">Sem.</th>
+                <th className="py-3 px-3">Créditos</th>
+                <th className="py-3 px-3">Horas/sem</th>
+                <th className="py-3 px-3 text-right">Baja</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {db.subjects.map((sub) => (
+                <tr key={sub.id}>
+                  <td className="py-3 px-3 font-bold text-unaj-800">{sub.code}</td>
+                  <td className="py-3 px-3 font-semibold text-slate-900">{sub.name}</td>
+                  <td className="py-3 px-3 text-xs text-slate-600">{sub.school}</td>
+                  <td className="py-3 px-3 text-xs">{sub.semester}</td>
+                  <td className="py-3 px-3 text-xs font-bold">{sub.credits}</td>
+                  <td className="py-3 px-3 text-xs font-bold">{sub.weeklyHours} h</td>
+                  <td className="py-3 px-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => deleteSubject(sub.id)}
+                      title="Dar de baja lógica"
+                      className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <Modal open={subModal} onClose={() => setSubModal(false)} title="Registrar asignatura">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const ok = await createSubject({
+                code: sCode,
+                name: sName,
+                school: sSchool,
+                semester: sSem,
+                credits: Number(sCredits),
+                weeklyHours: Number(sHours),
+              })
+              if (ok) {
+                setSubModal(false)
+                setSCode('')
+                setSName('')
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Código
+                <input required value={sCode} onChange={(e) => setSCode(e.target.value)} placeholder="IS-410" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Semestre
+                <input required value={sSem} onChange={(e) => setSSem(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <label className="block text-xs font-bold text-slate-700">
+              Nombre de la asignatura
+              <input required value={sName} onChange={(e) => setSName(e.target.value)} placeholder="Arquitectura de Software" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <div className="grid grid-cols-3 gap-3">
+              <label className="col-span-1 text-xs font-bold text-slate-700">
+                Créditos
+                <input type="number" min={1} max={8} value={sCredits} onChange={(e) => setSCredits(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="col-span-1 text-xs font-bold text-slate-700">
+                Horas/sem
+                <input type="number" min={1} max={12} value={sHours} onChange={(e) => setSHours(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="col-span-1 text-xs font-bold text-slate-700">
+                Escuela
+                <select value={sSchool} onChange={(e) => setSSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-2 py-2 text-xs bg-white">
+                  <option>Ingeniería de Sistemas</option>
+                  <option>Ingeniería Industrial</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setSubModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+              <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold">Registrar</button>
+            </div>
+          </form>
+        </Modal>
+      </div>
+    )
+  }
+
+  if (activePage === 'Docentes') {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="PLANA DOCENTE"
+          title="Gestión de docentes"
+          subtitle="Registra docentes y define su tope máximo de horas lectivas semanales."
+          action={
+            <button
+              type="button"
+              onClick={() => setTModal(true)}
+              className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus size={16} /> Nuevo docente
+            </button>
+          }
+        />
+
+        <div className="institutional-card p-5 overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-3 px-3">Código</th>
+                <th className="py-3 px-3">Docente</th>
+                <th className="py-3 px-3">Escuela</th>
+                <th className="py-3 px-3">Categoría</th>
+                <th className="py-3 px-3">Carga / Tope máx.</th>
+                <th className="py-3 px-3">Estado</th>
+                <th className="py-3 px-3 text-right">Baja</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {db.teachers.map((t) => {
+                const hrs = calculateTeacherWeeklyHours(t.id, db.activePeriodCode, db.sections, db.subjects)
+                return (
+                  <tr key={t.id}>
+                    <td className="py-3 px-3 font-mono text-xs font-bold text-unaj-800">{t.code}</td>
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900">{t.fullName}</div>
+                      <div className="text-xs text-slate-500">{t.email}</div>
+                    </td>
+                    <td className="py-3 px-3 text-xs">{t.school}</td>
+                    <td className="py-3 px-3 text-xs">{t.category} · {t.laborCondition}</td>
+                    <td className="py-3 px-3 text-xs font-bold">{hrs} / {t.maxWeeklyHours} h</td>
+                    <td className="py-3 px-3"><StatusBadge status={t.accountStatus} /></td>
+                    <td className="py-3 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => deleteTeacher(t.id)}
+                        title="Dar de baja lógica"
+                        className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <Modal open={tModal} onClose={() => setTModal(false)} title="Registrar docente">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const ok = await createTeacher({
+                code: tCode,
+                fullName: tName,
+                email: tEmail,
+                school: tSchool,
+                category: tCat,
+                laborCondition: tCond,
+                academicDegree: tDeg,
+                specialty: tSpec,
+                maxWeeklyHours: Number(tMaxH),
+              })
+              if (ok) {
+                setTModal(false)
+                setTCode('')
+                setTName('')
+                setTEmail('')
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Código docente
+                <input required value={tCode} onChange={(e) => setTCode(e.target.value)} placeholder="DOC-00280" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Tope horas/sem
+                <input type="number" min={4} max={40} required value={tMaxH} onChange={(e) => setTMaxH(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <label className="block text-xs font-bold text-slate-700">
+              Nombre completo
+              <input required value={tName} onChange={(e) => setTName(e.target.value)} placeholder="Mg. Rosa Quispe Flores" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block text-xs font-bold text-slate-700">
+              Correo institucional
+              <input type="email" required value={tEmail} onChange={(e) => setTEmail(e.target.value)} placeholder="rosa.quispe@unaj.edu.pe" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="text-xs font-bold text-slate-700">
+                Categoría
+                <select value={tCat} onChange={(e) => setTCat(e.target.value as TeacherProfile['category'])} className="mt-1 w-full rounded-xl border border-slate-200 px-2 py-2 text-xs bg-white">
+                  <option>Principal</option>
+                  <option>Asociado</option>
+                  <option>Auxiliar</option>
+                  <option>Contratado</option>
+                </select>
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Condición
+                <select value={tCond} onChange={(e) => setTCond(e.target.value as TeacherProfile['laborCondition'])} className="mt-1 w-full rounded-xl border border-slate-200 px-2 py-2 text-xs bg-white">
+                  <option>Nombrado</option>
+                  <option>Contratado</option>
+                </select>
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Escuela
+                <select value={tSchool} onChange={(e) => setTSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-2 py-2 text-xs bg-white">
+                  <option>Ingeniería de Sistemas</option>
+                  <option>Ingeniería Industrial</option>
+                </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Grado académico
+                <input value={tDeg} onChange={(e) => setTDeg(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Especialidad
+                <input value={tSpec} onChange={(e) => setTSpec(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setTModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+              <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold">Guardar docente</button>
+            </div>
+          </form>
+        </Modal>
+      </div>
+    )
+  }
+
+  if (activePage === 'Estudiantes') {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="PADRÓN ESTUDIANTIL"
+          title="Gestión de estudiantes"
+          subtitle="Registra estudiantes ficticios de demostración para habilitar su matrícula por sección."
+          action={
+            <button
+              type="button"
+              onClick={() => setStModal(true)}
+              className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus size={16} /> Nuevo estudiante
+            </button>
+          }
+        />
+
+        <div className="institutional-card p-5 overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-3 px-3">Código</th>
+                <th className="py-3 px-3">Apellidos y nombres</th>
+                <th className="py-3 px-3">Escuela</th>
+                <th className="py-3 px-3">Semestre</th>
+                <th className="py-3 px-3">Estado</th>
+                <th className="py-3 px-3 text-right">Baja</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {db.students.map((st) => (
+                <tr key={st.id}>
+                  <td className="py-3 px-3 font-mono text-xs font-bold text-unaj-800">{st.code}</td>
+                  <td className="py-3 px-3">
+                    <div className="font-bold text-slate-900">{st.fullName}</div>
+                    <div className="text-xs text-slate-500">{st.email}</div>
+                  </td>
+                  <td className="py-3 px-3 text-xs">{st.school}</td>
+                  <td className="py-3 px-3 text-xs font-semibold">{st.semester}</td>
+                  <td className="py-3 px-3"><StatusBadge status={st.status} /></td>
+                  <td className="py-3 px-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => deleteStudent(st.id)}
+                      title="Dar de baja lógica"
+                      className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <Modal open={stModal} onClose={() => setStModal(false)} title="Registrar estudiante">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const ok = await createStudent({
+                code: stCode,
+                fullName: stName,
+                email: stEmail,
+                school: stSchool,
+                semester: stSem,
+              })
+              if (ok) {
+                setStModal(false)
+                setStCode('')
+                setStName('')
+                setStEmail('')
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-bold text-slate-700">
+                Código
+                <input required value={stCode} onChange={(e) => setStCode(e.target.value)} placeholder="EST-23199" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Semestre
+                <input required value={stSem} onChange={(e) => setStSem(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <label className="block text-xs font-bold text-slate-700">
+              Apellidos y nombres
+              <input required value={stName} onChange={(e) => setStName(e.target.value)} placeholder="Quispe Apaza, Mateo" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block text-xs font-bold text-slate-700">
+              Correo institucional
+              <input type="email" required value={stEmail} onChange={(e) => setStEmail(e.target.value)} placeholder="mateo.quispe@est.unaj.edu.pe" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="block text-xs font-bold text-slate-700">
+              Escuela profesional
+              <select value={stSchool} onChange={(e) => setStSchool(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
+                <option>Ingeniería de Sistemas</option>
+                <option>Ingeniería Industrial</option>
+              </select>
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setStModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+              <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold">Guardar</button>
+            </div>
+          </form>
+        </Modal>
+      </div>
+    )
+  }
+
+  // Matrícula por sección
+  const currentSec = db.sections.find((s) => s.id === selectedSectionId) || db.sections[0]
+  const currentSub = db.subjects.find((s) => s.id === currentSec?.subjectId)
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="SECCIONES Y MATRÍCULA"
+        title="Matrícula por sección"
+        subtitle="Crea secciones de asignaturas y gestiona la matrícula de estudiantes respetando los cupos máximos."
+        action={
+          <button
+            type="button"
+            onClick={() => setSecModal(true)}
+            className="rounded-xl bg-unaj-800 hover:bg-unaj-900 text-white px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5"
+          >
+            <Plus size={16} /> Crear sección
+          </button>
+        }
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-5 institutional-card p-4 space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 px-2 pb-1">
+            Secciones disponibles ({db.sections.length})
+          </div>
+          {db.sections.map((sec) => {
+            const sub = db.subjects.find((s) => s.id === sec.subjectId)
+            const teacher = db.teachers.find((t) => t.id === sec.teacherId)
+            const active = sec.id === currentSec?.id
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => setSelectedSectionId(sec.id)}
+                className={`w-full text-left rounded-xl border p-3.5 transition ${
+                  active ? 'border-unaj-600 bg-unaj-50/80' : 'border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-unaj-800">
+                  <span>{sub?.code} · Sec. {sec.section} ({sec.periodCode})</span>
+                  <span>{sec.enrolledStudentIds.length}/{sec.maxCapacity} cupos</span>
+                </div>
+                <div className="font-bold text-sm text-slate-900 mt-0.5">{sub?.name}</div>
+                <div className="text-xs text-slate-500">{teacher?.shortName} · {sec.room}</div>
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="lg:col-span-7 institutional-card p-5 space-y-4">
+          {currentSec && (
+            <>
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <div className="text-xs font-bold text-unaj-700">MATRÍCULA EN SECCIÓN {currentSec.section}</div>
+                  <h2 className="text-lg font-bold text-slate-900">{currentSub?.name}</h2>
+                </div>
+                <span className="rounded-xl bg-unaj-50 border border-unaj-200 px-3 py-1 text-xs font-bold text-unaj-900">
+                  {currentSec.enrolledStudentIds.length} / {currentSec.maxCapacity} matriculados
+                </span>
+              </div>
+
+              <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto">
+                {db.students.map((st) => {
+                  const enrolled = currentSec.enrolledStudentIds.includes(st.id)
+                  return (
+                    <div key={st.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">{st.fullName}</div>
+                        <div className="text-xs text-slate-500">{st.code} · {st.school}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleEnrollment(currentSec.id, st.id)}
+                        className={`rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                          enrolled
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200'
+                            : 'bg-unaj-800 text-white hover:bg-unaj-900'
+                        }`}
+                      >
+                        {enrolled ? (
+                          <>
+                            <CheckCircle2 size={14} /> Matriculado (Retirar)
+                          </>
+                        ) : (
+                          <>
+                            <UserCheck size={14} /> Matricular
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <Modal open={secModal} onClose={() => setSecModal(false)} title="Crear nueva sección académica">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const res = await createSection({
+              periodCode: secPeriod,
+              subjectId: secSubject,
+              teacherId: secTeacher,
+              section: secCode,
+              room: secRoom,
+              scheduleText: secSched,
+              maxCapacity: Number(secCap),
+            })
+            if (res.ok) setSecModal(false)
+          }}
+          className="space-y-3"
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-bold text-slate-700">
+              Periodo
+              <select value={secPeriod} onChange={(e) => setSecPeriod(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
+                {db.periods.map((p) => (
+                  <option key={p.id} value={p.code}>{p.code}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-bold text-slate-700">
+              Sección
+              <input required value={secCode} onChange={(e) => setSecCode(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+          </div>
+          <label className="block text-xs font-bold text-slate-700">
+            Asignatura
+            <select value={secSubject} onChange={(e) => setSecSubject(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
+              {db.subjects.map((sub) => (
+                <option key={sub.id} value={sub.id}>{sub.code} · {sub.name} ({sub.weeklyHours}h)</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs font-bold text-slate-700">
+            Docente asignado
+            <select value={secTeacher} onChange={(e) => setSecTeacher(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white">
+              {db.teachers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.fullName} (Tope {t.maxWeeklyHours}h)
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-xs font-bold text-slate-700">
+              Aula
+              <input required value={secRoom} onChange={(e) => setSecRoom(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="text-xs font-bold text-slate-700">
+              Cupos
+              <input type="number" min={5} max={80} value={secCap} onChange={(e) => setSecCap(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+            <label className="text-xs font-bold text-slate-700">
+              Horario
+              <input required value={secSched} onChange={(e) => setSecSched(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setSecModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold">Cancelar</button>
+            <button type="submit" className="rounded-xl bg-unaj-800 text-white px-4 py-2 text-xs font-bold inline-flex items-center gap-1">
+              <BookOpen size={14} /> Crear sección
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  )
+}

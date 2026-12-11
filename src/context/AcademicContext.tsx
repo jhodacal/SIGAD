@@ -1,0 +1,432 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { initialDatabase } from '../data/seedData'
+import { academicService } from '../services/academicService'
+import { ApiBusinessError, ApiUnavailableError, apiClient } from '../services/apiClient'
+import {
+  AcademicDatabase,
+  AcademicPeriod,
+  AttendanceEntry,
+  EvaluationItem,
+  Student,
+  Subject,
+  SyllabusSectionsData,
+  TeacherProfile,
+  ToastMessage,
+  UserRole,
+} from '../types/academic'
+
+export const DEMO_ACCOUNTS: Record<
+  UserRole,
+  { label: string; username: string; email: string; password: string; name: string }
+> = {
+  docente: {
+    label: 'Docente',
+    username: 'DOC-00125',
+    email: 'carlos.quispe@unaj.edu.pe',
+    password: 'Docente2026!',
+    name: 'Dr. Carlos Quispe Mamani',
+  },
+  director: {
+    label: 'Director / Jefe Dpto.',
+    username: 'DIR-00041',
+    email: 'director.sistemas@unaj.edu.pe',
+    password: 'Director2026!',
+    name: 'Dr. Héctor Mamani Vilca',
+  },
+  admin: {
+    label: 'Administrador',
+    username: 'ADM-00012',
+    email: 'admin.sigad@unaj.edu.pe',
+    password: 'Admin2026!',
+    name: 'Ing. Sofía Condori Apaza',
+  },
+  estudiante: {
+    label: 'Estudiante (consulta)',
+    username: 'EST-23014',
+    email: 'ana.flores@est.unaj.edu.pe',
+    password: 'Estudiante2026!',
+    name: 'Flores Condori, Ana Lucía',
+  },
+}
+
+interface AcademicContextValue {
+  db: AcademicDatabase
+  loading: boolean
+  backendConnected: boolean
+  signedIn: boolean
+  role: UserRole
+  currentTeacher: TeacherProfile
+  currentStudent: Student
+  toasts: ToastMessage[]
+  notify: (message: string, type?: ToastMessage['type']) => void
+  dismissToast: (id: string) => void
+  login: (username: string, password: string, remember?: boolean) => Promise<{ ok: boolean; error?: string }>
+  logout: () => Promise<void>
+  switchDemoRole: (role: UserRole) => Promise<void>
+  updateTeacherContact: (email: string, phone: string) => Promise<boolean>
+  createPeriod: (payload: Omit<AcademicPeriod, 'id'>) => Promise<boolean>
+  activatePeriod: (id: string) => Promise<boolean>
+  deletePeriod: (id: string) => Promise<boolean>
+  createSubject: (payload: {
+    code: string
+    name: string
+    school: string
+    semester: string
+    credits: number
+    weeklyHours: number
+  }) => Promise<boolean>
+  deleteSubject: (id: string) => Promise<boolean>
+  createTeacher: (payload: {
+    code: string
+    fullName: string
+    email: string
+    school: string
+    category: TeacherProfile['category']
+    laborCondition: TeacherProfile['laborCondition']
+    academicDegree: string
+    specialty: string
+    maxWeeklyHours: number
+  }) => Promise<boolean>
+  deleteTeacher: (id: string) => Promise<boolean>
+  createStudent: (payload: {
+    code: string
+    fullName: string
+    email: string
+    school: string
+    semester: string
+  }) => Promise<boolean>
+  deleteStudent: (id: string) => Promise<boolean>
+  createSection: (payload: {
+    periodCode: string
+    subjectId: string
+    teacherId: string
+    section: string
+    room: string
+    scheduleText: string
+    maxCapacity: number
+  }) => Promise<{ ok: boolean; error?: string }>
+  assignTeacher: (sectionId: string, teacherId: string) => Promise<{ ok: boolean; error?: string }>
+  toggleEnrollment: (sectionId: string, studentId: string) => Promise<boolean>
+  saveSyllabus: (
+    sectionId: string,
+    sections: SyllabusSectionsData,
+    uploadedFileName?: string,
+    submitForReview?: boolean
+  ) => Promise<boolean>
+  reviewSyllabus: (syllabusId: string, status: 'Aprobado' | 'Observado', observations?: string) => Promise<boolean>
+  createSession: (payload: {
+    sectionId: string
+    date: string
+    unit: string
+    topic: string
+    activities: string
+    strategy: string
+    evidence: string
+    progressPercent: number
+    observations: string
+  }) => Promise<boolean>
+  saveAttendance: (
+    sectionId: string,
+    date: string,
+    entries: Record<string, AttendanceEntry>,
+    isConfirmed: boolean
+  ) => Promise<boolean>
+  createEvaluation: (payload: {
+    sectionId: string
+    name: string
+    type: EvaluationItem['type']
+    unit: string
+    scheduledDate: string
+    weight: number
+  }) => Promise<boolean>
+  updateEvaluationWeights: (sectionId: string, weights: Record<string, number>) => Promise<boolean>
+  saveGrades: (sectionId: string, scores: Record<string, Record<string, number | ''>>) => Promise<boolean>
+  publishGrades: (sectionId: string) => Promise<boolean>
+  confirmAct: (actId: string) => Promise<boolean>
+  requestActCorrection: (actId: string, note: string) => Promise<boolean>
+  closeAct: (actId: string) => Promise<boolean>
+  reviewActByDirector: (actId: string, status: 'Lista para cierre' | 'Observada', note?: string) => Promise<boolean>
+  markNotificationRead: (id: string) => Promise<void>
+  markAllNotificationsRead: () => Promise<void>
+  submitSupportTicket: (subject: string, category: string, description: string) => Promise<boolean>
+}
+
+const AcademicContext = createContext<AcademicContextValue | null>(null)
+
+export function AcademicProvider({ children }: { children: React.ReactNode }) {
+  const [db, setDb] = useState<AcademicDatabase>(initialDatabase)
+  const [loading, setLoading] = useState(true)
+  const [backendConnected, setBackendConnected] = useState(true)
+  const [signedIn, setSignedIn] = useState(false)
+  const [role, setRole] = useState<UserRole>('docente')
+  const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  const notify = useCallback((message: string, type: ToastMessage['type'] = 'success') => {
+    const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    setToasts((prev) => [...prev, { id, message, type }])
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id))
+    }, 3800)
+  }, [])
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id))
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    async function init() {
+      try {
+        const res = await apiClient.checkSession()
+        if (!active) return
+        setBackendConnected(true)
+        if (res.authenticated && res.db) {
+          setDb(res.db)
+          setRole(res.db.currentUser?.role || 'docente')
+          setSignedIn(true)
+        }
+      } catch (err) {
+        if (!active) return
+        if (err instanceof ApiUnavailableError) {
+          setBackendConnected(false)
+          const localDb = await academicService.loadDatabase()
+          const localSession = academicService.loadSession()
+          setDb(localDb)
+          if (localSession?.signedIn) {
+            setRole(localSession.role)
+            setSignedIn(true)
+          }
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    init()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const syncLocal = useCallback((nextDb: AcademicDatabase) => {
+    setDb(nextDb)
+    academicService.saveDatabase(nextDb)
+  }, [])
+
+  const runMutation = useCallback(
+    async (
+      apiCall: () => Promise<AcademicDatabase>,
+      localFallback?: (prev: AcademicDatabase) => AcademicDatabase,
+      successMsg?: string
+    ): Promise<boolean> => {
+      try {
+        const nextDb = await apiCall()
+        setBackendConnected(true)
+        setDb(nextDb)
+        if (successMsg) notify(successMsg, 'success')
+        return true
+      } catch (err) {
+        if (err instanceof ApiBusinessError) {
+          notify(err.message, 'error')
+          return false
+        }
+        if (err instanceof ApiUnavailableError && localFallback) {
+          setBackendConnected(false)
+          const next = localFallback(db)
+          syncLocal(next)
+          if (successMsg) notify(successMsg, 'success')
+          return true
+        }
+        notify('No se pudo completar la operación.', 'error')
+        return false
+      }
+    },
+    [db, notify, syncLocal]
+  )
+
+  const login = useCallback(
+    async (username: string, password: string, remember = false) => {
+      try {
+        const res = await apiClient.login(username, password, remember)
+        setBackendConnected(true)
+        setDb(res.db)
+        setRole(res.user?.role || 'docente')
+        setSignedIn(true)
+        notify(`Bienvenido(a), ${res.user?.fullName || 'Usuario SIGAD'}`, 'success')
+        return { ok: true }
+      } catch (err) {
+        if (err instanceof ApiBusinessError) {
+          return { ok: false, error: err.message }
+        }
+        if (err instanceof ApiUnavailableError) {
+          setBackendConnected(false)
+          const lower = username.trim().toLowerCase()
+          const matchedRole =
+            (Object.keys(DEMO_ACCOUNTS) as UserRole[]).find(
+              (r) =>
+                DEMO_ACCOUNTS[r].email.toLowerCase() === lower ||
+                DEMO_ACCOUNTS[r].username.toLowerCase() === lower
+            ) || 'docente'
+          const localDb = await academicService.loadDatabase()
+          setDb(localDb)
+          setRole(matchedRole)
+          setSignedIn(true)
+          academicService.saveSession({ signedIn: true, role: matchedRole, username, remember })
+          notify('Sesión iniciada en modo demostración local', 'info')
+          return { ok: true }
+        }
+        return { ok: false, error: 'Error inesperado al iniciar sesión.' }
+      }
+    },
+    [notify]
+  )
+
+  const logout = useCallback(async () => {
+    try {
+      await apiClient.logout()
+    } catch {
+      // Ignore network errors during logout
+    }
+    academicService.saveSession(null)
+    setSignedIn(false)
+    setRole('docente')
+  }, [])
+
+  const switchDemoRole = useCallback(
+    async (targetRole: UserRole) => {
+      const account = DEMO_ACCOUNTS[targetRole]
+      await login(account.email, account.password, false)
+    },
+    [login]
+  )
+
+  const currentTeacher = useMemo(() => {
+    const email = db.currentUser?.email?.toLowerCase()
+    return db.teachers.find((t) => t.email.toLowerCase() === email) || db.teachers[0]
+  }, [db.currentUser, db.teachers])
+
+  const currentStudent = useMemo(() => {
+    const email = db.currentUser?.email?.toLowerCase()
+    return db.students.find((s) => s.email.toLowerCase() === email) || db.students[0]
+  }, [db.currentUser, db.students])
+
+  const value: AcademicContextValue = {
+    db,
+    loading,
+    backendConnected,
+    signedIn,
+    role,
+    currentTeacher,
+    currentStudent,
+    toasts,
+    notify,
+    dismissToast,
+    login,
+    logout,
+    switchDemoRole,
+    updateTeacherContact: (email, phone) =>
+      runMutation(
+        () => apiClient.updateTeacherContact(currentTeacher.id, email, phone),
+        (prev) => ({
+          ...prev,
+          teachers: prev.teachers.map((t) => (t.id === currentTeacher.id ? { ...t, email, phone } : t)),
+        }),
+        'Datos de contacto actualizados correctamente'
+      ),
+    createPeriod: (payload) =>
+      runMutation(() => apiClient.createPeriod(payload), undefined, `Periodo ${payload.code} registrado`),
+    activatePeriod: (id) =>
+      runMutation(() => apiClient.activatePeriod(id), undefined, 'Periodo académico activado'),
+    deletePeriod: (id) =>
+      runMutation(() => apiClient.deletePeriod(id), undefined, 'Periodo dado de baja lógicamente'),
+    createSubject: (payload) =>
+      runMutation(() => apiClient.createSubject(payload), undefined, `Asignatura ${payload.name} registrada`),
+    deleteSubject: (id) =>
+      runMutation(() => apiClient.deleteSubject(id), undefined, 'Asignatura dada de baja lógicamente'),
+    createTeacher: (payload) =>
+      runMutation(() => apiClient.createTeacher(payload), undefined, `Docente ${payload.fullName} registrado`),
+    deleteTeacher: (id) =>
+      runMutation(() => apiClient.deleteTeacher(id), undefined, 'Docente dado de baja lógicamente'),
+    createStudent: (payload) =>
+      runMutation(() => apiClient.createStudent(payload), undefined, `Estudiante ${payload.fullName} registrado`),
+    deleteStudent: (id) =>
+      runMutation(() => apiClient.deleteStudent(id), undefined, 'Estudiante dado de baja lógicamente'),
+    createSection: async (payload) => {
+      try {
+        const nextDb = await apiClient.createSection(payload)
+        setDb(nextDb)
+        notify('Sección creada y asignada correctamente', 'success')
+        return { ok: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error al crear sección.'
+        notify(msg, 'error')
+        return { ok: false, error: msg }
+      }
+    },
+    assignTeacher: async (sectionId, teacherId) => {
+      try {
+        const nextDb = await apiClient.assignTeacher(sectionId, teacherId)
+        setDb(nextDb)
+        notify('Carga académica asignada respetando horas máximas', 'success')
+        return { ok: true }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Error al asignar carga.'
+        notify(msg, 'error')
+        return { ok: false, error: msg }
+      }
+    },
+    toggleEnrollment: (sectionId, studentId) =>
+      runMutation(() => apiClient.toggleEnrollment(sectionId, studentId), undefined, 'Matrícula de sección actualizada'),
+    saveSyllabus: (sectionId, sections, uploadedFileName, submitForReview = false) =>
+      runMutation(
+        () => apiClient.saveSyllabus(sectionId, sections as unknown as Record<string, string>, uploadedFileName, submitForReview),
+        undefined,
+        submitForReview ? 'Sílabo enviado a revisión' : 'Sílabo guardado correctamente'
+      ),
+    reviewSyllabus: (syllabusId, status, observations) =>
+      runMutation(
+        () => apiClient.reviewSyllabus(syllabusId, status, observations),
+        undefined,
+        `Sílabo marcado como ${status}`
+      ),
+    createSession: (payload) =>
+      runMutation(() => apiClient.createSession(payload), undefined, 'Sesión de clase registrada correctamente'),
+    saveAttendance: (sectionId, date, entries, isConfirmed) =>
+      runMutation(
+        () => apiClient.saveAttendance(sectionId, date, entries, isConfirmed),
+        undefined,
+        isConfirmed ? 'Asistencia guardada correctamente' : 'Asistencia guardada como borrador'
+      ),
+    createEvaluation: (payload) =>
+      runMutation(() => apiClient.createEvaluation(payload), undefined, 'Actividad de evaluación programada'),
+    updateEvaluationWeights: (sectionId, weights) =>
+      runMutation(() => apiClient.updateEvaluationWeights(sectionId, weights), undefined, 'Ponderaciones actualizadas'),
+    saveGrades: (sectionId, scores) =>
+      runMutation(() => apiClient.saveGrades(sectionId, scores), undefined, 'Calificaciones guardadas en borrador'),
+    publishGrades: (sectionId) =>
+      runMutation(() => apiClient.publishGrades(sectionId), undefined, 'Calificaciones publicadas correctamente'),
+    confirmAct: (actId) =>
+      runMutation(() => apiClient.confirmAct(actId), undefined, 'Acta validada y lista para cierre'),
+    requestActCorrection: (actId, note) =>
+      runMutation(() => apiClient.requestActCorrection(actId, note), undefined, 'Solicitud de corrección registrada'),
+    closeAct: (actId) =>
+      runMutation(() => apiClient.closeAct(actId), undefined, 'Acta cerrada correctamente'),
+    reviewActByDirector: (actId, status, note) =>
+      runMutation(() => apiClient.reviewActByDirector(actId, status, note), undefined, `Acta actualizada a: ${status}`),
+    markNotificationRead: async (id) => {
+      await runMutation(() => apiClient.markNotificationRead(id))
+    },
+    markAllNotificationsRead: async () => {
+      await runMutation(() => apiClient.markAllNotificationsRead(), undefined, 'Notificaciones marcadas como leídas')
+    },
+    submitSupportTicket: (subject, category, description) =>
+      runMutation(() => apiClient.submitSupportTicket({ subject, category, description }), undefined, 'Reporte enviado a soporte académico UNAJ'),
+  }
+
+  return <AcademicContext.Provider value={value}>{children}</AcademicContext.Provider>
+}
+
+export function useAcademic() {
+  const ctx = useContext(AcademicContext)
+  if (!ctx) throw new Error('useAcademic debe usarse dentro de AcademicProvider')
+  return ctx
+}
