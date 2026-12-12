@@ -90,10 +90,12 @@ Todas las cuentas de prueba utilizan datos ficticios y contraseñas cifradas en 
 
 ### 2. Instalar dependencias y compilar frontend
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 npm install
 npm run build
 ```
+
+En Windows, instala las dependencias con `python -m pip` para asegurar que se agreguen al mismo intérprete que ejecuta `python app.py`. Si aparece `ModuleNotFoundError: No module named 'flask_migrate'`, ejecuta ese comando desde la carpeta del proyecto y vuelve a iniciar la aplicación.
 
 ### 3. Migraciones de base de datos (Alembic) y datos iniciales
 ```bash

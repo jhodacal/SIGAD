@@ -470,20 +470,22 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
                           <button type="button" onClick={() => setViewSyllabusId(syl.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 hover:bg-unaj-100 text-unaj-800 px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1">
                             <Eye size={13} /> Ver sílabo
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => reviewSyllabus(syl.id, 'Aprobado')}
-                            className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1"
-                          >
-                            <Check size={13} /> Aprobar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })}
-                            className="rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-2.5 py-1 text-xs font-bold"
-                          >
-                            Observar
-                          </button>
+                          {syl.status === 'Pendiente de revisión' ? <>
+                            <button
+                              type="button"
+                              onClick={() => reviewSyllabus(syl.id, 'Aprobado')}
+                              className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <Check size={13} /> Aprobar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })}
+                              className="rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 px-2.5 py-1 text-xs font-bold"
+                            >
+                              Observar
+                            </button>
+                          </> : <span className="px-2 text-[11px] text-slate-500">Sin dictamen pendiente</span>}
                         </div>
                       </td>
                     </tr>
@@ -515,16 +517,18 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
                     </div>
                     <strong className="text-unaj-900">{pct}%</strong>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div className={`grid ${syl.status === 'Pendiente de revisión' ? 'grid-cols-3' : 'grid-cols-1'} gap-2 pt-1`}>
                     <button type="button" onClick={() => setViewSyllabusId(syl.id)} className="rounded-lg border border-unaj-200 bg-unaj-50 text-unaj-800 py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1">
                       <Eye size={13} /> Ver
                     </button>
-                    <button type="button" onClick={() => reviewSyllabus(syl.id, 'Aprobado')} className="rounded-lg bg-emerald-600 text-white py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1">
-                      <Check size={13} /> Aprobar
-                    </button>
-                    <button type="button" onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })} className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 py-1.5 text-xs font-bold">
-                      Observar
-                    </button>
+                    {syl.status === 'Pendiente de revisión' && <>
+                      <button type="button" onClick={() => reviewSyllabus(syl.id, 'Aprobado')} className="rounded-lg bg-emerald-600 text-white py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1">
+                        <Check size={13} /> Aprobar
+                      </button>
+                      <button type="button" onClick={() => setObserveModal({ id: syl.id, name: sub?.name || '' })} className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 py-1.5 text-xs font-bold">
+                        Observar
+                      </button>
+                    </>}
                   </div>
                 </div>
               )
@@ -566,7 +570,7 @@ export function DirectorPage({ activePage }: { activePage: DirectorNavPage }) {
                   ['Estado', selectedSyllabus.status],
                 ].map(([label, value]) => <div key={label} className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-[10px] uppercase tracking-wide font-bold text-slate-500">{label}</div><div className="mt-1 text-xs font-semibold text-slate-800">{value}</div></div>)}
               </div>
-              {selectedSyllabus.uploadedFileName && <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900"><FileText size={15} className="inline mr-1.5"/><b>Adjunto registrado:</b> {selectedSyllabus.uploadedFileName}. El contenido para revisión está disponible en las secciones estructuradas del sílabo.</div>}
+              {selectedSyllabus.uploadedFileName && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900"><span><FileText size={15} className="inline mr-1.5"/><b>Adjunto:</b> {selectedSyllabus.uploadedFileName}</span>{selectedSyllabus.hasUploadedFile && <a href={`/api/syllabi/${encodeURIComponent(selectedSyllabus.id)}/download`} target="_blank" rel="noreferrer" className="rounded-lg border border-sky-300 bg-white px-3 py-1.5 font-bold text-sky-800 hover:bg-sky-100">Descargar adjunto</a>}</div>}
               <div className="space-y-3">
                 {([
                   ['Datos generales', 'generalData'], ['Sumilla', 'summary'], ['Competencias', 'competencies'],
