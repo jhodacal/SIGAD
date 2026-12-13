@@ -1143,7 +1143,7 @@ export function AdminPage({ activePage }: { activePage: AdminNavPage }) {
             let remaining = weeklyHours
             const generatedBlocks = daySequence.flatMap((dayIndex) => {
               if (remaining <= 0) return []
-              const durationHours = Math.min(2, remaining)
+              const durationHours = Math.min(4, remaining)
               remaining -= durationHours
               return [{ dayIndex, dayName: dayNames[dayIndex], startHour: 8, durationHours, room: secRoom, type: 'Teoría' as const }]
             })
