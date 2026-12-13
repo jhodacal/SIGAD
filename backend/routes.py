@@ -998,6 +998,8 @@ def review_syllabus(syllabus_id: str):
     syl = db.session.get(Syllabus, syllabus_id)
     if not syl:
         return jsonify({'error': 'Sílabo no encontrado.'}), 404
+    if syl.status != 'Pendiente de revisión':
+        return jsonify({'error': 'Solo se pueden dictaminar sílabos enviados y pendientes de revisión.'}), 409
 
     syl.status = decision
     syl.observations = observations if decision == 'Observado' else None
