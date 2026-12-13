@@ -705,7 +705,7 @@ def create_section():
         for day_index in (4, 0, 2, 1, 3, 5):
             if remaining_hours <= 0:
                 break
-            duration = min(2, remaining_hours)
+            duration = min(4, remaining_hours)
             schedule_blocks.append({
                 'dayIndex': day_index,
                 'dayName': ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][day_index],

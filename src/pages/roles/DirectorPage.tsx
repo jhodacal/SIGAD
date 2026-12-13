@@ -61,7 +61,7 @@ const makeDefaultSchedule = (weeklyHours: number, room: string): ScheduleBlock[]
   const dayIndexes = [0, 2, 4, 1, 3, 5]
   return dayIndexes.flatMap((dayIndex) => {
     if (remaining <= 0) return []
-    const durationHours = Math.min(2, remaining)
+    const durationHours = Math.min(4, remaining)
     remaining -= durationHours
     return [{ dayIndex, dayName: WEEK_DAYS[dayIndex], startHour: 8, durationHours, room, type: 'Teoría' as const }]
   })
