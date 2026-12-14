@@ -506,6 +506,42 @@ def test_residual_r1_to_r7_sync_syllabus_download_uploads_and_admin_patches(clie
     assert login_as(c, 'ana.actualizada@est.unaj.edu.pe', 'Estudiante2026!').status_code == 200
 
 
+def test_three_reports_filter_by_date_range(client):
+    c, _ = client
+    assert login_as(c, 'ADM-00012', 'Admin2026!').status_code == 200
+
+    # 1) Avance silábico changes when date range excludes sessions
+    av_all = c.get('/api/reports/preview?type=avance_silabico&period=2026-II&sectionId=sec-prog1').get_json()
+    av_empty = c.get('/api/reports/preview?type=avance_silabico&period=2026-II&sectionId=sec-prog1&dateFrom=2027-01-01&dateTo=2027-01-31').get_json()
+    assert av_all['rows'][0][5] != av_empty['rows'][0][5]
+    assert av_empty['rows'][0][5].startswith('0/')
+
+    # 2) Asistencia changes when date range excludes attendance sessions
+    att_all = c.get('/api/reports/preview?type=asistencia&period=2026-II&sectionId=sec-prog1').get_json()
+    att_empty = c.get('/api/reports/preview?type=asistencia&period=2026-II&sectionId=sec-prog1&dateFrom=2027-01-01&dateTo=2027-01-31').get_json()
+    assert att_all['rows'][0][4] > 0
+    assert att_empty['rows'][0][4] == 0
+    assert att_empty['rows'][0][8] == 'Sin registros'
+
+    # 3) Rendimiento por asignatura changes with date range on Evaluation.scheduled_date
+    ren_all = c.get('/api/reports/preview?type=rendimiento&period=2026-II&sectionId=sec-prog1').get_json()
+    ren_oct = c.get('/api/reports/preview?type=rendimiento&period=2026-II&sectionId=sec-prog1&dateFrom=2026-10-01&dateTo=2026-10-31').get_json()
+    ren_empty = c.get('/api/reports/preview?type=rendimiento&period=2026-II&sectionId=sec-prog1&dateFrom=2027-01-01&dateTo=2027-01-31').get_json()
+    assert 'Evaluaciones' in ren_all['headers']
+    assert ren_all['rows'][0][4] == 4
+    assert ren_oct['rows'][0][4] == 2
+    assert ren_oct['rows'][0][5] > 0
+    assert ren_empty['rows'][0][4] == 0
+    assert ren_empty['rows'][0][5] == 0
+
+    # Export PDF and XLSX with date filter works for rendimiento
+    pdf_res = c.get('/api/reports/export?type=rendimiento&format=pdf&period=2026-II&dateFrom=2026-10-01&dateTo=2026-10-31')
+    assert pdf_res.status_code == 200 and pdf_res.data.startswith(b'%PDF')
+    xlsx_res = c.get('/api/reports/export?type=rendimiento&format=xlsx&period=2026-II&dateFrom=2026-10-01&dateTo=2026-10-31')
+    assert xlsx_res.status_code == 200 and xlsx_res.data[:2] == b'PK'
+
+
+
 
 
 

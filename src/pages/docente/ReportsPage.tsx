@@ -271,6 +271,10 @@ export function ReportsPage() {
             />
           </label>
         </div>
+        <p className="text-[11px] text-slate-500">
+          El rango de fechas filtra los registros en <strong>Avance del sílabo</strong> (sesiones dictadas),{' '}
+          <strong>Asistencia</strong> (fechas tomadas) y <strong>Rendimiento por asignatura</strong> (evaluaciones programadas).
+        </p>
       </div>
 
       {/* Report Cards Catalog */}

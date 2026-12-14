@@ -288,9 +288,20 @@ def build_report_data(
                 ])
 
     elif report_type == 'rendimiento':
-        headers = ['Código', 'Asignatura', 'Sección', 'Matriculados', 'Promedio General', 'Nota Mín.', 'Nota Máx.', 'Tasa Aprobación']
+        headers = [
+            'Código', 'Asignatura', 'Sección', 'Matriculados', 'Evaluaciones',
+            'Promedio General', 'Nota Mín.', 'Nota Máx.', 'Tasa Aprobación',
+        ]
         if sec_ids:
-            evals_all = Evaluation.query.filter(Evaluation.section_id.in_(sec_ids), Evaluation.is_active.is_(True)).all()
+            evals_q = Evaluation.query.filter(
+                Evaluation.section_id.in_(sec_ids),
+                Evaluation.is_active.is_(True),
+            )
+            if date_from:
+                evals_q = evals_q.filter(Evaluation.scheduled_date >= date_from)
+            if date_to:
+                evals_q = evals_q.filter(Evaluation.scheduled_date <= date_to)
+            evals_all = evals_q.all()
             evals_by_sec: dict[str, list[Evaluation]] = {}
             for ev in evals_all:
                 evals_by_sec.setdefault(ev.section_id, []).append(ev)
@@ -301,15 +312,28 @@ def build_report_data(
             all_eval_ids = [e.id for e in evals_all]
             grades_all = GradeRecord.query.filter(GradeRecord.evaluation_id.in_(all_eval_ids)).all() if all_eval_ids else []
             gmap = {(g.evaluation_id, g.student_id): g.score for g in grades_all}
+            date_filtered = bool(date_from or date_to)
 
             for sec in sections:
                 evals = evals_by_sec.get(sec.id, [])
                 enrolls = enrolls_by_sec.get(sec.id, [])
-                avgs = [
-                    avg
-                    for enr in enrolls
-                    if (avg := _calc_student_weighted_average(enr.student_id, evals, gmap)) is not None
-                ]
+                avgs: list[float] = []
+                for enr in enrolls:
+                    if not date_filtered:
+                        avg = _calc_student_weighted_average(enr.student_id, evals, gmap)
+                    else:
+                        w_sum = 0.0
+                        w_total = 0.0
+                        for ev in evals:
+                            val = gmap.get((ev.id, enr.student_id))
+                            if val is None or not math.isfinite(float(val)):
+                                continue
+                            clamped = min(20.0, max(0.0, float(val)))
+                            w_sum += clamped * ev.weight
+                            w_total += ev.weight
+                        avg = round(w_sum / w_total, 1) if w_total > 0 else None
+                    if avg is not None:
+                        avgs.append(avg)
                 if avgs:
                     mean_avg = round(sum(avgs) / len(avgs), 1)
                     min_g = min(avgs)
@@ -323,6 +347,7 @@ def build_report_data(
                     sec.subject.name if sec.subject else '',
                     sec.section_code,
                     len(enrolls),
+                    len(evals),
                     mean_avg,
                     min_g,
                     max_g,
