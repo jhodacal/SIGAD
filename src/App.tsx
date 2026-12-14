@@ -107,7 +107,7 @@ function SigadRouter() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f7fb]">
+      <div className="min-h-screen flex items-center justify-center bg-[#ebf0f6]">
         <LoadingState label="Iniciando SIGAD Docente UNAJ..." />
       </div>
     )

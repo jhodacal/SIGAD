@@ -323,7 +323,7 @@ export function AppShell({
   )
 
   return (
-    <div className="min-h-screen flex bg-[#f4f7fb]">
+    <div className="min-h-screen flex bg-[#ebf0f6]">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen no-print">
         {sidebarContent}
