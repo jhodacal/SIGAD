@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { currentPeriodCode, formatLimaDate, greetingForDate } from './dateTime'
+import {
+  currentPeriodCode,
+  formatHourDecimal,
+  formatLimaDate,
+  getLimaDayIndex,
+  getLimaIsoDate,
+  greetingForDate,
+} from './dateTime'
 
 describe('dateTime (America/Lima)', () => {
   it('returns the right Spanish greeting according to America/Lima local hour', () => {
@@ -32,5 +39,26 @@ describe('dateTime (America/Lima)', () => {
     const formatted = formatLimaDate(new Date('2026-12-11T15:00:00Z')).toLowerCase()
     expect(formatted).toContain('2026')
     expect(formatted).toContain('diciembre')
+  })
+})
+
+describe('dateTime helpers', () => {
+  it('formats decimal hours as HH:MM', () => {
+    expect(formatHourDecimal(8.5)).toBe('08:30')
+    expect(formatHourDecimal(19)).toBe('19:00')
+    expect(formatHourDecimal(0)).toBe('00:00')
+    expect(formatHourDecimal(Number.NaN)).toBe('00:00')
+  })
+
+  it('returns the ISO date in America/Lima, not in UTC', () => {
+    // 02:00 UTC on the 12th is still 21:00 on the 11th in Lima (UTC-5)
+    expect(getLimaIsoDate(new Date('2026-12-12T02:00:00Z'))).toBe('2026-12-11')
+    expect(getLimaIsoDate(new Date('2026-12-11T15:00:00Z'))).toBe('2026-12-11')
+  })
+
+  it('maps weekdays to a Monday-based index and -1 for Sunday', () => {
+    expect(getLimaDayIndex(new Date('2026-12-14T15:00:00Z'))).toBe(0) // Monday
+    expect(getLimaDayIndex(new Date('2026-12-19T15:00:00Z'))).toBe(5) // Saturday
+    expect(getLimaDayIndex(new Date('2026-12-20T15:00:00Z'))).toBe(-1) // Sunday
   })
 })
