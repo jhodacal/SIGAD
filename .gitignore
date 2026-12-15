@@ -9,3 +9,10 @@ __pycache__/
 .env
 *.tsbuildinfo
 vite.config.js
+vite.config.d.ts
+.env.*
+*.log
+.DS_Store
+.idea/
+.vscode/
+coverage/
