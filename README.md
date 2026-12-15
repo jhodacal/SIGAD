@@ -86,7 +86,7 @@ Todas las cuentas de prueba utilizan datos ficticios y contraseñas cifradas en 
 
 ### 1. Requisitos previos
 - Python 3.11 o superior
-- Node.js 18+ y npm
+- Node.js 20.19+ (o 22.12+) y npm (requisito de Vite 8)
 
 ### 2. Instalar dependencias y compilar frontend
 ```bash
