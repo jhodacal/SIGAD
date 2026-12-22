@@ -35,6 +35,8 @@ SIGAD/
 ├── requirements.txt           # Dependencias Python (incluye Flask-Migrate y tzdata)
 ├── package.json               # Dependencias frontend (versiones semver fijas)
 ├── migrations/                # Migraciones de esquema Alembic (Flask-Migrate)
+├── docs/
+│   └── SIGAD_Demo.mp4         # Video de demostración del sistema (3 min 52 s, HD)
 ├── backend/
 │   ├── __init__.py            # Fábrica Flask, CORS/CSRF, Migrate y servicio SPA dist/
 │   ├── extensions.py          # Instancias SQLAlchemy y Migrate
@@ -125,3 +127,11 @@ python -m pytest -v
 npm test
 npm run typecheck
 ```
+
+---
+
+## Video de demostración
+
+El recorrido completo del sistema en funcionamiento (Login y los 4 roles: Docente, Director, Administrador y Estudiante, duración 3 min 52 s en HD 1280×720) está disponible en:
+
+- [Ver / descargar video de demostración (`docs/SIGAD_Demo.mp4`)](docs/SIGAD_Demo.mp4)
